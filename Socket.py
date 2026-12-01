@@ -20,10 +20,11 @@ except ImportError:
 ALLOWED_ORIGINS = (None, 'localhost', '127.0.0.1')
 
 class Socket(Thread):
-    def __init__(self, c_instance, on_message_callback):
+    def __init__(self, c_instance, on_message_callback, on_connect_callback=None):
         Thread.__init__(self)
         self._c_instance = c_instance
         self._on_message_callback = on_message_callback
+        self._on_connect_callback = on_connect_callback
         self.socket = None
         self.connection = None
         self._send_lock = Lock()
@@ -64,6 +65,11 @@ class Socket(Thread):
     def handle_connection(self, connection):
         try:
             if self.perform_handshake(connection):
+                if self._on_connect_callback:
+                    try:
+                        self._on_connect_callback()
+                    except Exception as e:
+                        logger.error(f'Error in on-connect callback: {e}')
                 while True:
                     msg = self.receive_message(connection)
                     if msg is None:

@@ -6,17 +6,23 @@ from ableton.v3.base import nop
 from .Socket import Socket
 from .Protocol import Protocol
 from . import handlers
+from .State import build_state
 from .Logging import logger
 
 class Mantra(ControlSurface):
+    # Sentinel put on the queue for a new client connection, so send_state() runs on the main
+    # thread's Timer callback, like every other Live API access here -- never on the socket's
+    # own connection thread, which is where Socket invokes on_connect_callback.
+    _CONNECTED = object()
+
     def __init__(self, c_instance, *a, **k):
         super(Mantra, self).__init__(c_instance, *a, **k)
         self._c_instance = c_instance
         with self.component_guard():
             self.protocol = Protocol(self)
-            self.socket = Socket(c_instance, self.socket_callback)
-            self.socket.start()
             self.message_queue = queue.Queue()
+            self.socket = Socket(c_instance, self.socket_callback, on_connect_callback=self.queue_state)
+            self.socket.start()
             self.check_queue = Live.Base.Timer(callback=self.process_queue, interval=20, repeat=True)
             self.check_queue.start()
 
@@ -29,6 +35,20 @@ class Mantra(ControlSurface):
     def execute_batch(self, envelopes):
         return handlers.execute_batch(envelopes, self.song(), self.application())
 
+    def queue_state(self):
+        """Called from the socket's connection thread when a client connects; queues a state
+        push for the main-thread timer rather than touching the Live API here."""
+        self.message_queue.put(self._CONNECTED)
+
+    def send_state(self):
+        """Pushes a session snapshot: on connect, and again after every executed batch,
+        so the frontend always reflects what Live is doing (restores TLKBCK's config scan)."""
+        try:
+            state = build_state(self.song(), self.application())
+            self.socket.send_message(json.dumps({'type': 'state', 'state': state}))
+        except Exception as e:
+            logger.error(f'Error building state: {e}')
+
     def socket_callback(self, msg_text):
         logger.info(f'Socket callback invoked with: {msg_text}')
         self.message_queue.put(msg_text)
@@ -36,7 +56,10 @@ class Mantra(ControlSurface):
     def process_queue(self):
         while not self.message_queue.empty():
             msg_text = self.message_queue.get()
-            self._handle_message(msg_text)
+            if msg_text is self._CONNECTED:
+                self.send_state()
+            else:
+                self._handle_message(msg_text)
 
     def _handle_message(self, msg_text):
         try:
@@ -50,6 +73,7 @@ class Mantra(ControlSurface):
                 self.socket.send_message(json.dumps(ack))
                 for result in results:
                     self.socket.send_message(json.dumps({'type': 'result', **result}))
+                self.send_state()
             else:
                 self.socket.send_message(json.dumps(response))
         except Exception as e:
