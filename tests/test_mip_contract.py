@@ -21,7 +21,7 @@ from Protocol import Protocol  # noqa: E402
 from handlers import execute_batch  # noqa: E402
 
 EXAMPLES = Path(__file__).resolve().parents[2] / 'musical-intent-protocol' / 'examples'
-DOMAINS = {'transport', 'structure', 'parameters'}
+DOMAINS = {'transport', 'structure', 'parameters', 'performance'}
 
 
 # ------------------------------------------------------------------ examples and their expectations
@@ -74,6 +74,43 @@ def _bass_with_compressor(song, add_parameter):
 def _lead_vocal(song, add_parameter):
     _track(song, 'Lead Vocal')
 
+def _keys_with_operator(song, add_parameter):
+    keys = _track(song, 'Keys')
+    keys.insert_device('EQ Eight')
+    keys.insert_device('Operator')
+
+def _device_selected(song):
+    assert song.view.selected_track.name == 'Keys'
+    assert any(call.name == 'select_device' and call.args[0].name == 'Operator'
+               for call in Live.call_log)
+
+def _device_renamed(song):
+    assert [device.name for device in song.tracks[0].devices] == ['EQ Eight', 'Pad Synth']
+
+def _device_deleted(song):
+    assert [device.name for device in song.tracks[0].devices] == ['EQ Eight']
+
+def _chorus_with_clip(song, add_parameter):
+    drums = _track(song, 'Drums')
+    song.create_scene(-1)
+    chorus = song.create_scene(-1)
+    chorus.name = 'Chorus'
+    drums.clip_slots[0].create_clip(4)
+    drums.clip_slots[1].create_clip(4)
+
+def _scene_triggered(song):
+    assert song.tracks[0].clip_slots[1].is_playing
+
+def _fill_clip(song, add_parameter):
+    drums = _track(song, 'Drums')
+    song.create_scene(-1)
+    song.create_scene(-1)
+    drums.clip_slots[1].create_clip(4)
+    drums.clip_slots[1].clip.name = 'Fill'
+
+def _clip_triggered(song):
+    assert song.tracks[0].clip_slots[1].is_playing and not song.tracks[0].clip_slots[0].is_playing
+
 
 def _playing(song):
     assert song.is_playing
@@ -124,6 +161,11 @@ CONTRACT = {
     'structure.duplicate_track.json': (_bass, _bass_duplicated, ['ok']),
     'structure.remove_track.json': (_keep_and_scratch, _scratch_removed, ['ok']),
     'structure.rename_track.json': (_drums, _renamed_beats, ['ok']),
+    'structure.select_device.json': (_keys_with_operator, _device_selected, ['ok']),
+    'structure.rename_device.json': (_keys_with_operator, _device_renamed, ['ok']),
+    'structure.delete_device.json': (_keys_with_operator, _device_deleted, ['ok']),
+    'performance.trigger_scene.json': (_chorus_with_clip, _scene_triggered, ['ok']),
+    'performance.trigger_clip.json': (_fill_clip, _clip_triggered, ['ok']),
     'parameters.decrease_frequency.json': (_pad_with_eq, _frequency_decreased, ['ok']),
     'parameters.increase_attack.json': (_bass_with_compressor, _attack_increased, ['ok']),
     'parameters.set_volume.json': (_lead_vocal, _volume_set, ['ok']),
