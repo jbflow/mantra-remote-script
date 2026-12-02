@@ -187,7 +187,7 @@ class _Script:
         app = Live.Application.get_application()
         return execute_batch(envelopes, app.get_document(), app)
 
-    def on_message(self, text):
+    def on_message(self, text, connection):
         kind, response = self.protocol.parse_message(text)
         if kind == 'intent':
             self.socket.send_message(json.dumps(response['ack']))

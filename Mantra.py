@@ -2,11 +2,10 @@ import Live
 import queue
 import json
 from _Framework.ControlSurface import ControlSurface
-from ableton.v3.base import nop
 from .Socket import Socket
 from .Protocol import Protocol
 from . import handlers
-from .State import build_state
+from .State import StatePublisher
 from .Logging import logger
 
 class Mantra(ControlSurface):
@@ -22,42 +21,56 @@ class Mantra(ControlSurface):
             self.protocol = Protocol(self)
             self.message_queue = queue.Queue()
             self.socket = Socket(c_instance, self.socket_callback, on_connect_callback=self.queue_state)
+            self.state_publisher = StatePublisher(self.song, self.application, self.socket.send_message)
+            self._state_connection = None
             self.socket.start()
             self.check_queue = Live.Base.Timer(callback=self.process_queue, interval=20, repeat=True)
             self.check_queue.start()
+            self.check_state = Live.Base.Timer(callback=self.refresh_state, interval=250, repeat=True)
+            self.check_state.start()
 
     def disconnect(self):
         logger.info("Disconnecting")
         self.check_queue.stop()
+        self.check_state.stop()
+        self.state_publisher.close()
         self.socket.disconnect()
         super(Mantra, self).disconnect()
 
     def execute_batch(self, envelopes):
         return handlers.execute_batch(envelopes, self.song(), self.application())
 
-    def queue_state(self):
+    def queue_state(self, connection):
         """Called from the socket's connection thread when a client connects; queues a state
         push for the main-thread timer rather than touching the Live API here."""
-        self.message_queue.put(self._CONNECTED)
+        self.message_queue.put((connection, self._CONNECTED))
 
     def send_state(self):
-        """Pushes a session snapshot: on connect, and again after every executed batch,
-        so the frontend always reflects what Live is doing (restores TLKBCK's config scan)."""
-        try:
-            state = build_state(self.song(), self.application())
-            self.socket.send_message(json.dumps({'type': 'state', 'state': state}))
-        except Exception as e:
-            logger.error(f'Error building state: {e}')
+        return self.state_publisher.publish(force=True)
 
-    def socket_callback(self, msg_text):
+    def refresh_state(self):
+        connection = self.socket.connection
+        if connection is not None and self._state_connection is not connection:
+            self.state_publisher.invalidate_browser()
+            self.send_state()
+            self._state_connection = connection
+        elif connection is not None:
+            self.state_publisher.publish()
+
+    def socket_callback(self, msg_text, connection):
         logger.info(f'Socket callback invoked with: {msg_text}')
-        self.message_queue.put(msg_text)
+        self.message_queue.put((connection, msg_text))
 
     def process_queue(self):
         while not self.message_queue.empty():
-            msg_text = self.message_queue.get()
+            connection, msg_text = self.message_queue.get()
+            if self.socket.connection is not connection:
+                continue
             if msg_text is self._CONNECTED:
-                self.send_state()
+                if self._state_connection is not connection:
+                    self.state_publisher.invalidate_browser()
+                    self.send_state()
+                    self._state_connection = connection
             else:
                 self._handle_message(msg_text)
 

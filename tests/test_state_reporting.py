@@ -12,6 +12,7 @@ import os
 import socket
 import struct
 import time
+import threading
 
 import pytest
 
@@ -19,7 +20,7 @@ Live = pytest.importorskip("Live")
 
 import Socket as script_socket  # noqa: E402
 from Protocol import Protocol  # noqa: E402
-from State import build_state  # noqa: E402
+from State import StatePublisher  # noqa: E402
 from handlers import execute_batch  # noqa: E402
 
 
@@ -29,18 +30,19 @@ class _Script:
         self.song = song
         self.application = application
         self.socket = None
+        self.publisher = StatePublisher(lambda: self.song, lambda: self.application,
+                                        lambda message: self.socket.send_message(message))
 
     def execute_batch(self, envelopes):
         return execute_batch(envelopes, self.song, self.application)
 
     def send_state(self):
-        state = build_state(self.song, self.application)
-        self.socket.send_message(json.dumps({'type': 'state', 'state': state}))
+        self.publisher.publish(force=True)
 
-    def on_connect(self):
+    def on_connect(self, connection):
         self.send_state()
 
-    def on_message(self, text):
+    def on_message(self, text, connection):
         kind, response = self.protocol.parse_message(text)
         if kind == 'intent':
             self.socket.send_message(json.dumps(response['ack']))
@@ -56,6 +58,7 @@ class _Client:
 
     def __init__(self, port):
         self.sock = self._connect(port)
+        self.buffer = b''
         key = base64.b64encode(os.urandom(16)).decode('ascii')
         self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n'
                            'Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n'
@@ -64,6 +67,7 @@ class _Client:
         while b'\r\n\r\n' not in response:
             response += self.sock.recv(1024)
         assert b' 101 ' in response.split(b'\r\n')[0]
+        self.buffer = response.split(b'\r\n\r\n', 1)[1]
 
     @staticmethod
     def _connect(port):
@@ -88,15 +92,17 @@ class _Client:
         length = self._recv_exact(2)[1] & 0x7F
         if length == 126:
             length = struct.unpack('!H', self._recv_exact(2))[0]
+        elif length == 127:
+            length = struct.unpack('!Q', self._recv_exact(8))[0]
         return json.loads(self._recv_exact(length).decode('utf-8'))
 
     def _recv_exact(self, count):
-        data = b''
-        while len(data) < count:
-            chunk = self.sock.recv(count - len(data))
+        while len(self.buffer) < count:
+            chunk = self.sock.recv(count - len(self.buffer))
             if not chunk:
                 raise ConnectionError('script closed the connection')
-            data += chunk
+            self.buffer += chunk
+        data, self.buffer = self.buffer[:count], self.buffer[count:]
         return data
 
     def close(self):
@@ -153,3 +159,81 @@ def test_state_is_sent_after_an_executed_batch(song, monkeypatch):
 
     assert state_message['type'] == 'state'
     assert state_message['state']['tracks'][0]['name'] == 'Bass'
+
+
+def test_reconnect_receives_fresh_state_and_keeps_server_listening(song, named_track, monkeypatch):
+    track = named_track('Before')
+    script = _Script(song, Live.Application.get_application())
+    script.socket, port = _listen_on_free_port(monkeypatch, script.on_message, script.on_connect)
+    first = _Client(port)
+    original = first.recv_json()['state']
+    first.close()
+    track.name = 'After'
+    second = _Client(port)
+    try:
+        refreshed = second.recv_json()['state']
+        assert refreshed['tracks'][0]['name'] == 'After'
+        assert refreshed['session_id'] == original['session_id']
+        assert next(e['id'] for e in refreshed['entities'] if e['name'] == 'After') == next(
+            e['id'] for e in original['entities'] if e['name'] == 'Before')
+        track.name = 'Edited outside Mantra'
+        script.publisher.publish()
+        assert second.recv_json()['state']['tracks'][0]['name'] == 'Edited outside Mantra'
+    finally:
+        second.close()
+        script.socket.disconnect()
+
+
+def test_large_session_snapshot_over_websocket(song, named_track, monkeypatch):
+    for index in range(120):
+        track = named_track('Track %d' % index)
+        track.insert_device('Compressor')
+    script = _Script(song, Live.Application.get_application())
+    script.socket, port = _listen_on_free_port(monkeypatch, script.on_message, script.on_connect)
+    client = _Client(port)
+    try:
+        state = client.recv_json()['state']
+        assert len(json.dumps(state).encode('utf-8')) > 65535
+        assert len(state['tracks']) == 120
+        assert len([e for e in state['entities'] if e['type'] == 'device' and e['name'] == 'Compressor']) == 120
+    finally:
+        client.close()
+        script.socket.disconnect()
+
+
+def test_slow_client_does_not_block_publisher_and_is_disconnected():
+    class SlowConnection:
+        def __init__(self):
+            self.started = threading.Event()
+            self.released = threading.Event()
+            self.closed = threading.Event()
+
+        def sendall(self, frame):
+            self.started.set()
+            self.released.wait(timeout=5)
+
+        def shutdown(self, how):
+            self.closed.set()
+            self.released.set()
+
+        def close(self):
+            self.closed.set()
+
+    server = script_socket.Socket(None, lambda message, connection: None)
+    connection = SlowConnection()
+    server.connection = connection
+    sender = threading.Thread(target=server._send_loop)
+    sender.start()
+    try:
+        assert server.send_message('first')
+        assert connection.started.wait(timeout=1)
+        for _ in range(server._outgoing.maxsize):
+            assert server.send_message('pending')
+        assert server.send_message('overflow') is False
+        assert connection.closed.is_set()
+        assert server.connection is None
+    finally:
+        server.disconnect()
+        connection.released.set()
+        sender.join(timeout=2)
+    assert not sender.is_alive()

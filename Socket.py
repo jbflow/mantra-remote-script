@@ -4,6 +4,7 @@ import base64
 from threading import Thread, Lock
 import struct
 import json
+import queue
 
 try:
     from .Logging import logger
@@ -28,10 +29,13 @@ class Socket(Thread):
         self.socket = None
         self.connection = None
         self._send_lock = Lock()
+        self._outgoing = queue.Queue(maxsize=32)
+        self._stopping = False
         self.daemon = True
 
     def run(self):
         try:
+            Thread(target=self._send_loop, daemon=True).start()
             self.create_socket(start_port, end_port)
         except Exception as e:
             logger.error(f'Error creating socket: {e}')
@@ -52,37 +56,49 @@ class Socket(Thread):
                     return
 
         self.socket.listen(1)
-        while True:
+        listener = self.socket
+        while not self._stopping:
             try:
-                connection, _ = self.socket.accept()
+                connection, _ = listener.accept()
                 if connection:
                     logger.info("Client connected")
-                    self.connection = connection
-                    Thread(target=self.handle_connection, args=[connection]).start()
+                    Thread(target=self.handle_connection, args=[connection], daemon=True).start()
             except Exception as e:
+                if self._stopping:
+                    break
                 logger.error(f'Error accepting connection: {e}')
 
     def handle_connection(self, connection):
         try:
             if self.perform_handshake(connection):
+                with self._send_lock:
+                    if self._stopping:
+                        return
+                    previous = self.connection
+                    self.connection = connection
+                if previous is not None and previous is not connection:
+                    self._close_connection(previous)
                 if self._on_connect_callback:
                     try:
-                        self._on_connect_callback()
+                        self._on_connect_callback(connection)
                     except Exception as e:
                         logger.error(f'Error in on-connect callback: {e}')
                 while True:
                     msg = self.receive_message(connection)
-                    if msg is None:
+                    if msg is None or self.connection is not connection:
                         break
                     if msg == 'ping':
                         self.send_message(json.dumps({'type': 'pong'}))
                     else:
                         logger.info(f'Received message: {msg}')
-                        self._on_message_callback(msg)
+                        self._on_message_callback(msg, connection)
         except Exception as e:
             logger.error(f'Connection error: {e}')
         finally:
-            self.disconnect()
+            with self._send_lock:
+                if self.connection is connection:
+                    self.connection = None
+                connection.close()
 
     def perform_handshake(self, connection):
         try:
@@ -197,38 +213,70 @@ class Socket(Thread):
             return None
 
     def send_message(self, message):
+        if not isinstance(message, str):
+            logger.error("Cannot send a non-string WebSocket message")
+            return False
         with self._send_lock:
+            connection = self.connection
+            if connection is None or self._stopping:
+                logger.info("Connection closed")
+                return False
             try:
-                if self.connection and isinstance(message, str):
-                    msg_bytes = message.encode('utf-8')
-                    frame = bytearray()
-                    fin = 0b10000000
-                    frame.append(fin | 0x1)
+                self._outgoing.put_nowait((connection, message))
+                return True
+            except queue.Full:
+                logger.error("WebSocket send queue full; disconnecting slow client")
+                if self.connection is connection:
+                    self.connection = None
+        self._close_connection(connection)
+        return False
 
-                    length = len(msg_bytes)
-                    if length <= 125:
-                        frame.append(length)
-                    elif length <= 65535:
-                        frame.append(126)
-                        frame.extend(struct.pack('!H', length))
-                    else:
-                        frame.append(127)
-                        frame.extend(struct.pack('!Q', length))
-
-                    frame.extend(msg_bytes)
-                    self.connection.sendall(bytes(frame))
+    def _send_loop(self):
+        while not self._stopping:
+            try:
+                connection, message = self._outgoing.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            with self._send_lock:
+                current = self.connection is connection
+            if not current:
+                continue
+            try:
+                msg_bytes = message.encode('utf-8')
+                length = len(msg_bytes)
+                frame = bytearray([0x81])
+                if length <= 125:
+                    frame.append(length)
+                elif length <= 65535:
+                    frame.append(126)
+                    frame.extend(struct.pack('!H', length))
                 else:
-                    logger.info("Connection closed or invalid message")
+                    frame.append(127)
+                    frame.extend(struct.pack('!Q', length))
+                frame.extend(msg_bytes)
+                connection.sendall(bytes(frame))
             except Exception as e:
                 logger.error(f'Error sending message: {e}')
+                with self._send_lock:
+                    if self.connection is connection:
+                        self.connection = None
+                self._close_connection(connection)
+
+    @staticmethod
+    def _close_connection(connection):
+        try:
+            connection.shutdown(socket.SHUT_RDWR)
+        except OSError as e:
+            logger.debug(f'Connection shutdown: {e}')
+        connection.close()
 
     def disconnect(self):
-        try:
-            if self.connection:
-                self.connection.close()
-                self.connection = None
-        except Exception as e:
-            logger.error(f'Error closing connection: {e}')
+        self._stopping = True
+        with self._send_lock:
+            connection = self.connection
+            self.connection = None
+        if connection:
+            self._close_connection(connection)
         try:
             if self.socket:
                 self.socket.close()
