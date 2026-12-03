@@ -92,6 +92,29 @@ def test_return_tracks_and_master(song):
     assert state['master'] == {'volume': song.master_track.mixer_device.volume.display_value}
 
 
+def test_arrangement_clips_are_not_read_on_group_return_or_master_tracks(song, named_track, monkeypatch):
+    group = named_track('Group')
+    group._update('is_foldable', True)
+    normal = named_track('Audio', midi=False)
+    song.create_return_track()
+    clip = Live.Clip.Clip(name='Arrangement', is_audio_clip=True)
+    normal._update('arrangement_clips', Live.Base.Vector([clip]))
+    original = Live.Track.Track.arrangement_clips
+
+    def arrangement_clips(track):
+        if track in (group, song.return_tracks[0], song.master_track):
+            raise RuntimeError('Main, Group and Return Tracks have no arrangement clips')
+        return original.__get__(track)
+
+    monkeypatch.setattr(Live.Track.Track, 'arrangement_clips', property(arrangement_clips))
+    state = build_state(song, Live.Application.get_application())
+    assert any(entity['name'] == 'Arrangement' and entity['location'] == 'arrangement'
+               for entity in state['entities'])
+    assert {entity['name'] for entity in state['entities'] if entity['type'] == 'track'} >= {
+        'Group', 'Audio', song.return_tracks[0].name, song.master_track.name
+    }
+
+
 def test_entities_preserve_identity_and_parent_relationships(song, named_track, add_parameter):
     song.create_scene(-1).name = 'Intro'
     track = named_track('Drums')
@@ -275,6 +298,54 @@ def test_nonfinite_values_are_valid_json_and_snapshot_errors_invalidate(song, na
     publisher.song = lambda: song
     publisher.publish()
     assert messages[-1]['state']['tracks'][0]['name'] == 'Bass'
+
+
+def test_unavailable_display_values_do_not_invalidate_state_and_recover(song, named_track, add_parameter, monkeypatch, caplog):
+    track = named_track('Bass')
+    parameter = add_parameter(track.insert_device('Compressor'), 'Threshold', 0, 100, 5)
+    unavailable = {id(parameter), id(track.mixer_device.volume), id(song.master_track.mixer_device.volume)}
+    original = Live.DeviceParameter.DeviceParameter.display_value
+
+    def read_display_value(item):
+        if id(item) in unavailable:
+            raise RuntimeError('Invalid display value')
+        return original.__get__(item)
+
+    monkeypatch.setattr(Live.DeviceParameter.DeviceParameter, 'display_value', property(read_display_value))
+    messages = []
+    publisher = StatePublisher(lambda: song, Live.Application.get_application,
+                               lambda message: messages.append(json.loads(message)) or True)
+    assert publisher.publish()
+    state = messages[-1]['state']
+    entity = next(e for e in state['entities'] if e['type'] == 'parameter' and e['name'] == 'Threshold')
+    assert entity['value'] == 5 and entity['display_value'] is None
+    assert state['tracks'][0]['volume'] is None
+    assert state['master']['volume'] is None
+    assert publisher.publish(force=True)
+    assert len([r for r in caplog.records if 'Display value unavailable' in r.message]) == 3
+
+    unavailable.clear()
+    assert publisher.publish()
+    recovered = messages[-1]['state']
+    assert next(e for e in recovered['entities'] if e['id'] == entity['id'])['display_value'] == 5
+    assert recovered['tracks'][0]['volume'] is not None
+    assert recovered['master']['volume'] is not None
+    publisher.close()
+
+
+def test_unexpected_display_value_errors_still_invalidate_state(song, named_track, monkeypatch):
+    named_track('Bass')
+
+    def fail(_parameter):
+        raise RuntimeError('Live unavailable')
+
+    monkeypatch.setattr(Live.DeviceParameter.DeviceParameter, 'display_value', property(fail))
+    messages = []
+    publisher = StatePublisher(lambda: song, Live.Application.get_application,
+                               lambda message: messages.append(json.loads(message)) or True)
+    assert not publisher.publish()
+    assert messages[-1] == {'type': 'state', 'state': None}
+    publisher.close()
 
 
 def test_mock_timer_publishes_independent_live_changes(song, named_track, monkeypatch):

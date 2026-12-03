@@ -25,6 +25,7 @@ class EntityIds:
         self._seen = set()
         self._browser_ids = {}
         self._browser_seen = set()
+        self.unavailable_display_values = set()
 
     def begin(self):
         self._seen = set()
@@ -64,6 +65,7 @@ class EntityIds:
 
     def finish(self):
         self._ids = {key: value for key, value in self._ids.items() if key in self._seen}
+        self.unavailable_display_values.intersection_update(self._seen)
 
 
 def build_state(song, application, ids=None, browser_cache=None):
@@ -75,6 +77,20 @@ def build_state(song, application, ids=None, browser_cache=None):
 
     def number(value):
         return value if math.isfinite(value) else str(value)
+
+    def display_value(parameter):
+        key = ids.key(parameter, 'parameter')
+        try:
+            value = parameter.display_value
+        except RuntimeError as error:
+            if str(error) != 'Invalid display value':
+                raise
+            if key not in ids.unavailable_display_values:
+                logger.warning("Display value unavailable for parameter %s: %s", parameter.name, error)
+                ids.unavailable_display_values.add(key)
+            return None
+        ids.unavailable_display_values.discard(key)
+        return number(value)
 
     def add(obj, entity_type, name, parent_id, index, **fields):
         entity_id = ids.get(obj, entity_type)
@@ -116,7 +132,7 @@ def build_state(song, application, ids=None, browser_cache=None):
     def add_parameters(parameters, device_id):
         for index, parameter in enumerate(parameters):
             add(parameter, 'parameter', parameter.name, device_id, index,
-                value=number(parameter.value), display_value=number(parameter.display_value),
+                value=number(parameter.value), display_value=display_value(parameter),
                 is_quantized=bool(parameter.is_quantized))
 
     def add_devices(devices, parent_id):
@@ -148,8 +164,9 @@ def build_state(song, application, ids=None, browser_cache=None):
                           is_playing=bool(slot.is_playing), is_triggered=bool(slot.is_triggered))
             if slot.has_clip:
                 add_clip(slot.clip, slot_id, slot_index, 'session')
-        for clip_index, clip in enumerate(track.arrangement_clips):
-            add_clip(clip, track_id, clip_index, 'arrangement')
+        if kind not in ('return', 'master') and not track.is_foldable:
+            for clip_index, clip in enumerate(track.arrangement_clips):
+                add_clip(clip, track_id, clip_index, 'arrangement')
         for lane_index, lane in enumerate(track.take_lanes):
             lane_id = add(lane, 'take_lane', lane.name, track_id, lane_index)
             for clip_index, clip in enumerate(lane.arrangement_clips):
@@ -168,7 +185,7 @@ def build_state(song, application, ids=None, browser_cache=None):
             'mute': bool(track.mute),
             'solo': bool(track.solo),
             'arm': bool(track.arm),
-            'volume': number(track.mixer_device.volume.display_value),
+            'volume': display_value(track.mixer_device.volume),
             'devices': [device.name for device in track.devices],
             'clips': [slot.clip.name if slot.has_clip else None for slot in track.clip_slots],
         })
@@ -200,7 +217,7 @@ def build_state(song, application, ids=None, browser_cache=None):
         'tracks': tracks,
         'return_tracks': [{'index': index, 'name': track.name}
                           for index, track in enumerate(song.return_tracks)],
-        'master': {'volume': number(song.master_track.mixer_device.volume.display_value)},
+        'master': {'volume': display_value(song.master_track.mixer_device.volume)},
         'scenes': [{'index': index, 'name': scene.name} for index, scene in enumerate(song.scenes)],
         'selected_track': selected_track_name,
         'selected_device': selected_device_name,
