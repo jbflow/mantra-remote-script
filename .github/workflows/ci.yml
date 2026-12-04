@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.11-slim
+    steps:
+      - name: Install Git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: jbflow/LiveAPI-mock
+          ref: 2097b2b81ec8666f95e0c854a0bcc47d69fa7a95
+          path: LiveAPI-mock
+
+      - name: Install test dependencies
+        run: python -m pip install --no-cache-dir -r requirements-test.txt
+
+      - name: Run Remote Script tests with LiveAPI-mock
+        env:
+          PYTHONPATH: ${{ github.workspace }}/LiveAPI-mock
+        run: |
+          python -c "import Live"
+          python -m pytest --import-mode=importlib --rootdir=tests tests -v
