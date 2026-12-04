@@ -33,7 +33,27 @@ def _find_parameter(track, target):
         mixer = track.mixer_device
         parameters = [mixer.volume, mixer.panning] + list(mixer.sends)
     else:
-        parameters = find_device(track, target).parameters
+        if 'device_index' in target:
+            device = find_device(track, target)
+        else:
+            name = target.get('device_name')
+            if not isinstance(name, str) or not name.strip():
+                raise ActionError('missing or invalid field: device_name')
+
+            def walk(devices):
+                for item in devices:
+                    yield item
+                    if item.can_have_chains:
+                        for chain in item.chains:
+                            yield from walk(chain.devices)
+
+            matches = [item for item in walk(track.devices) if item.name.strip().lower() == name.strip().lower()]
+            if not matches:
+                raise ActionError('device not found: %s' % name)
+            if len(matches) != 1:
+                raise ActionError('ambiguous device: %s' % name)
+            device = matches[0]
+        parameters = device.parameters
     return pick(parameters, target, 'parameter_index', 'parameter_name', 'parameter')
 
 

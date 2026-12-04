@@ -223,6 +223,10 @@ def build_state(song, application, ids=None, browser_cache=None):
         'selected_device': selected_device_name,
         'selected_track_id': selected_track_id,
         'selected_device_id': selected_device_id,
+        'selected_scene_id': ids.existing(song.view.selected_scene, 'scene')
+        if song.view.selected_scene is not None else None,
+        'selected_clip_id': ids.existing(song.view.detail_clip, 'clip')
+        if song.view.detail_clip is not None else None,
         'tempo': song.tempo,
         'time_signature': '%d/%d' % (song.signature_numerator, song.signature_denominator),
         'is_playing': bool(song.is_playing),

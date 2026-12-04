@@ -82,6 +82,22 @@ def test_selection_scenes_and_transport(song, named_track):
     assert state['loop'] is True
 
 
+def test_selected_scene_and_detail_clip_are_resolved_by_identity(song, named_track):
+    song.create_scene(-1)
+    track = named_track('Bass')
+    track.clip_slots[0].create_clip(4)
+    song.view.selected_scene = song.scenes[0]
+    song.view.detail_clip = track.clip_slots[0].clip
+    ids = EntityIds()
+    app = Live.Application.get_application()
+    state = build_state(song, app, ids)
+    by_id = {entity['id']: entity for entity in state['entities']}
+    assert by_id[state['selected_scene_id']]['type'] == 'scene'
+    assert by_id[state['selected_clip_id']]['type'] == 'clip'
+    song.view.detail_clip = None
+    assert build_state(song, app, ids)['selected_clip_id'] is None
+
+
 def test_return_tracks_and_master(song):
     song.create_return_track()
 

@@ -107,3 +107,24 @@ def test_mixer_parameter_index_out_of_range_is_an_error(named_track, run):
     result = run('parameters', 'set', target={'track_name': 'Lead Vocal', 'device_name': 'mixer',
                                               'parameter_index': 9}, amount=1)
     assert result['status'] == 'error'
+
+
+def test_nested_device_parameter_and_ambiguous_names(named_track, add_parameter, ok, run):
+    track = named_track('Bass')
+    nested = Live.Device.Device(name='Nested', class_name='NestedDevice')
+    nested._update('parameters', Live.Device.ATimeableValueVector([]))
+    parameter = add_parameter(nested, 'Cutoff', 0, 100, 40)
+    chain = Live.Chain.Chain(name='Chain')
+    chain._update('devices', Live.Base.Vector([nested]))
+    rack = Live.RackDevice.RackDevice(name='Rack', class_name='RackDevice', can_have_chains=True)
+    rack._update('parameters', Live.Device.ATimeableValueVector([]))
+    rack._update('chains', Live.Base.Vector([chain]))
+    track._update('devices', Live.Base.Vector([rack]))
+    target = {'track_name': 'Bass', 'device_name': 'Nested', 'parameter_index': 0}
+    ok('parameters', 'increase', target=target, amount=5)
+    assert parameter.display_value == 45
+    track.insert_device('Nested')
+    result = run('parameters', 'increase', target=target, amount=5)
+    assert result['status'] == 'error'
+    assert 'ambiguous device' in result['details']['message']
+    assert parameter.display_value == 45
