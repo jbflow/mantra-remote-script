@@ -146,8 +146,12 @@ def build_state(song, application, ids=None, browser_cache=None):
 
     def add_clip(clip, parent_id, index, location):
         kind = 'midi' if clip.is_midi_clip else 'audio' if clip.is_audio_clip else 'unknown'
+        selected_note_ids = []
+        if clip is song.view.detail_clip and kind == 'midi':
+            selected_note_ids = [str(note.note_id) for note in clip.get_selected_notes_extended()]
         add(clip, 'clip', clip.name, parent_id, index, kind=kind, location=location,
-            is_playing=bool(clip.is_playing), is_triggered=bool(clip.is_triggered))
+            is_playing=bool(clip.is_playing), is_triggered=bool(clip.is_triggered),
+            selected_note_ids=selected_note_ids)
 
     def add_track(track, index, kind):
         group_id = ids.existing(track.group_track, 'track') if track.is_grouped else None
@@ -225,6 +229,8 @@ def build_state(song, application, ids=None, browser_cache=None):
         'selected_device_id': selected_device_id,
         'selected_scene_id': ids.existing(song.view.selected_scene, 'scene')
         if song.view.selected_scene is not None else None,
+        'selected_clip_slot_id': ids.existing(song.view.highlighted_clip_slot, 'clip_slot')
+        if song.view.highlighted_clip_slot is not None else None,
         'selected_clip_id': ids.existing(song.view.detail_clip, 'clip')
         if song.view.detail_clip is not None else None,
         'tempo': song.tempo,

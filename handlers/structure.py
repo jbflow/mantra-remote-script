@@ -1,5 +1,5 @@
 from .common import (ActionError, Domain, find_browser_item, find_device, find_track, focus_track,
-                     locate_track, text)
+                     find_clip_slot, find_scene, locate_track, text)
 
 # Roles that have no Live track to create.
 UNCREATABLE_ROLES = ('master', 'group')
@@ -15,7 +15,9 @@ def _device(song, target, payload):
 class StructureHandler(Domain):
     actions = ('create_track', 'rename_track', 'duplicate_track', 'remove_track', 'select_track',
                'arm_track', 'disarm_track', 'mute', 'unmute', 'solo', 'unsolo', 'load_device',
-               'select_device', 'rename_device', 'delete_device')
+               'select_device', 'rename_device', 'delete_device', 'select_clip', 'rename_clip',
+               'delete_clip', 'duplicate_clip', 'select_scene', 'rename_scene', 'delete_scene',
+               'duplicate_scene')
 
     def create_track(self, payload, target, song, application):
         role = text(payload, 'role')
@@ -98,6 +100,68 @@ class StructureHandler(Domain):
     def delete_device(self, payload, target, song, application):
         track, device = _device(song, target, payload)
         track.delete_device(list(track.devices).index(device))
+
+    def select_clip(self, payload, target, song, application):
+        track = find_track(song, target)
+        slot = self._clip_slot(track, target)
+        focus_track(song, track)
+        song.view.detail_clip = slot.clip
+        song.view.selected_scene = song.scenes[list(track.clip_slots).index(slot)]
+
+    def rename_clip(self, payload, target, song, application):
+        clip = self._clip_slot(find_track(song, target), target).clip
+        clip.name = text(payload, 'name')
+
+    def delete_clip(self, payload, target, song, application):
+        self._clip_slot(find_track(song, target), target).delete_clip()
+
+    def duplicate_clip(self, payload, target, song, application):
+        track = find_track(song, target)
+        source = self._clip_slot(track, target)
+        slots = list(track.clip_slots)
+        destination = next((slot for slot in slots[slots.index(source) + 1:] if not slot.has_clip), None)
+        if destination is None:
+            raise ActionError('no empty clip slot after the selected clip')
+        source.duplicate_clip_to(destination)
+        if payload.get('name') is not None:
+            destination.clip.name = text(payload, 'name')
+
+    def select_scene(self, payload, target, song, application):
+        song.view.selected_scene = self._scene(song, target)
+
+    def rename_scene(self, payload, target, song, application):
+        self._scene(song, target).name = text(payload, 'name')
+
+    def delete_scene(self, payload, target, song, application):
+        scene = self._scene(song, target)
+        song.delete_scene(list(song.scenes).index(scene))
+
+    def duplicate_scene(self, payload, target, song, application):
+        scene = self._scene(song, target)
+        index = list(song.scenes).index(scene)
+        song.duplicate_scene(index)
+        if payload.get('name') is not None and index + 1 < len(song.scenes):
+            song.scenes[index + 1].name = text(payload, 'name')
+
+    @staticmethod
+    def _scene(song, target):
+        name = target.get('scene_name') if isinstance(target, dict) else None
+        if name is None or name == '':
+            selected = song.view.selected_scene
+            if selected is None:
+                raise ActionError('no scene selected')
+            return selected
+        return find_scene(song, name)
+
+    @staticmethod
+    def _clip_slot(track, target):
+        clip_name = target.get('clip_name') if isinstance(target, dict) else None
+        if clip_name is None or clip_name == '':
+            raise ActionError('missing or invalid field: clip_name')
+        slot = find_clip_slot(track, clip_name)
+        if not slot.has_clip:
+            raise ActionError('clip slot is empty')
+        return slot
 
     def _set_flag(self, payload, target, song, attribute, value):
         track = find_track(song, target)

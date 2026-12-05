@@ -84,7 +84,11 @@ class ParametersHandler(Domain):
 
     def _nudge(self, payload, target, song, direction):
         param = self._resolve(payload, target, song)
-        param.display_value = param.display_value + direction * number(payload, 'amount')
+        amount = number(payload, 'amount')
+        if payload.get('relative_steps'):
+            param.value += direction * ((param.max - param.min) / 128.0) * amount
+        else:
+            param.display_value = param.display_value + direction * amount
         return {'display_value': param.display_value}
 
     def _resolve(self, payload, target, song):

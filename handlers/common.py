@@ -1,8 +1,8 @@
 try:
-    from ..Targets import (ActionError, find_browser_item, find_clip_slot, find_scene, find_track,
+    from ..Targets import (ActionError, find_browser_item, find_clip, find_clip_slot, find_scene, find_track,
                            locate_track)
 except (ImportError, ValueError):
-    from Targets import (ActionError, find_browser_item, find_clip_slot, find_scene, find_track,
+    from Targets import (ActionError, find_browser_item, find_clip, find_clip_slot, find_scene, find_track,
                          locate_track)
 
 

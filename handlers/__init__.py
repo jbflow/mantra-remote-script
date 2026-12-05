@@ -6,6 +6,7 @@ except (ImportError, ValueError):
 
 from .common import ActionError
 from .parameters import ParametersHandler
+from .music import MusicHandler
 from .performance import PerformanceHandler
 from .structure import StructureHandler
 from .transport import TransportHandler
@@ -15,6 +16,7 @@ REGISTRY = {
     'structure': StructureHandler(),
     'performance': PerformanceHandler(),
     'parameters': ParametersHandler(),
+    'music': MusicHandler(),
 }
 
 

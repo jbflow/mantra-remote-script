@@ -161,7 +161,13 @@ def _by_position_or_name(items, ref, name_of, what):
 
 
 def find_scene(song, scene_name):
-    return _by_position_or_name(list(song.scenes), scene_name, lambda scene: scene.name, 'scene')
+    scenes = list(song.scenes)
+    if _is_index(scene_name):
+        return _by_position_or_name(scenes, scene_name, lambda scene: scene.name, 'scene')
+    match = best_match(str(scene_name), scenes, key=lambda scene: scene.name, threshold=0.25)
+    if match is not None:
+        return match
+    raise ActionError('scene not found: %s' % scene_name)
 
 
 def find_clip_slot(track, clip_name):
@@ -170,10 +176,43 @@ def find_clip_slot(track, clip_name):
     if _is_index(clip_name):
         index = int(clip_name) - 1
         all_slots = list(track.clip_slots)
-        if 0 <= index < len(all_slots) and all_slots[index].has_clip:
+        if 0 <= index < len(all_slots):
             return all_slots[index]
+        raise ActionError('clip slot not found: %s' % clip_name)
+    exact = [slot for slot in slots if slot.clip.name.strip().lower() ==
+             str(clip_name).strip().lower()]
+    if len(exact) == 1:
+        return exact[0]
+    matches = [slot for slot in slots if match_score(clip_name, slot.clip.name) <= 0.25]
+    if len(matches) == 1:
+        return matches[0]
+    raise ActionError('clip not found: %s' % clip_name)
+
+
+def find_clip(song, target):
+    track = find_track(song, target)
+    ref = target if isinstance(target, dict) else {}
+    clip_name = ref.get('clip_name')
+    if _present(clip_name):
+        if isinstance(clip_name, int) or str(clip_name).strip().isdigit():
+            slot = find_clip_slot(track, clip_name)
+            if not slot.has_clip:
+                raise ActionError('clip slot is empty: %s' % clip_name)
+            return slot.clip
+        clips = [slot.clip for slot in track.clip_slots if slot.has_clip]
+        clips.extend(list(getattr(track, 'arrangement_clips', [])))
+        match = best_match(str(clip_name), clips, key=lambda clip: clip.name, threshold=0.25)
+        if match is not None:
+            return match
         raise ActionError('clip not found: %s' % clip_name)
-    return _by_position_or_name(slots, clip_name, lambda slot: slot.clip.name, 'clip')
+    detail = song.view.detail_clip
+    if detail is None:
+        raise ActionError('no clip selected')
+    owned = any(slot.has_clip and slot.clip is detail for slot in track.clip_slots)
+    owned = owned or any(clip is detail for clip in getattr(track, 'arrangement_clips', []))
+    if not owned:
+        raise ActionError('selected clip is not on the target track')
+    return detail
 
 
 # ---------------------------------------------------------------- browser
