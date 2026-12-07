@@ -20,17 +20,23 @@ class StructureHandler(Domain):
                'duplicate_scene')
 
     def create_track(self, payload, target, song, application):
-        role = text(payload, 'role')
         kind = payload.get('type') or 'audio'
-        if kind not in ('audio', 'midi'):
+        role = text(payload, 'role') if payload.get('role') is not None else None
+        if kind not in ('audio', 'midi', 'return'):
             raise ActionError('invalid track type: %s' % kind)
-        if role.lower() in UNCREATABLE_ROLES:
+        if role and role.lower() in UNCREATABLE_ROLES:
             raise ActionError('cannot create a track for role: %s' % role)
-        create = song.create_midi_track if kind == 'midi' else song.create_audio_track
-        track = create()
-        if track is None:
-            track = song.tracks[len(song.tracks) - 1]
-        track.name = role.replace('_', ' ').title()
+        if kind == 'return':
+            track = song.create_return_track()
+            if track is None:
+                track = song.return_tracks[len(song.return_tracks) - 1]
+        else:
+            create = song.create_midi_track if kind == 'midi' else song.create_audio_track
+            track = create()
+            if track is None:
+                track = song.tracks[len(song.tracks) - 1]
+        if role:
+            track.name = role.replace('_', ' ').title()
         return {'track_name': track.name}
 
     def rename_track(self, payload, target, song, application):
