@@ -5,6 +5,7 @@ from threading import Thread, Lock
 import struct
 import json
 import queue
+from urllib.parse import urlparse
 
 try:
     from .Logging import logger
@@ -18,7 +19,26 @@ except ImportError:
     start_port = 39031
     end_port = 39038
 
-ALLOWED_ORIGINS = (None, 'localhost', '127.0.0.1')
+MAX_MESSAGE_BYTES = 1024 * 1024
+MAX_HANDSHAKE_BYTES = 8192
+HANDSHAKE_TIMEOUT_SECONDS = 5
+LOCAL_HOSTS = ('localhost', '127.0.0.1')
+ALLOWED_WEB_ORIGINS = ('https://mantra.taoflowaudio.com',)
+
+
+def is_origin_allowed(origin):
+    """Allow no Origin (non-browser clients), local pages on any port, and exact deployed origins."""
+    if not origin:
+        return True
+    origin = origin.strip().lower()
+    if origin in ALLOWED_WEB_ORIGINS:
+        return True
+    try:
+        parsed = urlparse(origin)
+        return parsed.scheme in ('http', 'https') and parsed.hostname in LOCAL_HOSTS
+    except ValueError:
+        return False
+
 
 class Socket(Thread):
     def __init__(self, c_instance, on_message_callback, on_connect_callback=None):
@@ -46,7 +66,7 @@ class Socket(Thread):
         
         for port in range(start_port, end_port + 1):
             try:
-                self.socket.bind(('', port))
+                self.socket.bind(('127.0.0.1', port))
                 logger.info(f"Server started on port {port}, waiting for connections...")
                 break
             except socket.error as e:
@@ -103,16 +123,18 @@ class Socket(Thread):
     def perform_handshake(self, connection):
         try:
             logger.info("Performing handshake...")
-            request = connection.recv(1024).decode('utf-8')
+            connection.settimeout(HANDSHAKE_TIMEOUT_SECONDS)
+            request = self._read_handshake(connection)
+            if request is None:
+                logger.warning('Handshake request too large or incomplete')
+                return False
             logger.info(f"Handshake request: {request}")
 
             headers = self.parse_headers(request)
             origin = headers.get('Origin')
-            if origin:
-                origin_host = origin.replace('http://', '').replace('https://', '').split(':')[0]
-                if origin_host not in ALLOWED_ORIGINS:
-                    logger.warning(f"Origin not allowed: {origin}")
-                    return False
+            if not is_origin_allowed(origin):
+                logger.warning(f"Origin not allowed: {origin}")
+                return False
 
             websocket_key = headers.get('Sec-WebSocket-Key')
             if not websocket_key:
@@ -128,12 +150,35 @@ class Socket(Thread):
                 f'Sec-WebSocket-Accept: {websocket_accept}\r\n\r\n'
             )
 
-            connection.send(response.encode('utf-8'))
+            connection.sendall(response.encode('utf-8'))
+            connection.settimeout(None)
             logger.info("Handshake response sent")
             return True
         except Exception as e:
             logger.error(f'Handshake error: {e}')
             return False
+
+    @staticmethod
+    def _read_handshake(connection):
+        data = b''
+        while b'\r\n\r\n' not in data:
+            chunk = connection.recv(1024)
+            if not chunk:
+                return None
+            data += chunk
+            if len(data) > MAX_HANDSHAKE_BYTES:
+                return None
+        return data.decode('utf-8')
+
+    @staticmethod
+    def _recv_exact(connection, size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = connection.recv(size - len(data))
+            if not chunk:
+                return None
+            data.extend(chunk)
+        return bytes(data)
 
     def parse_headers(self, request):
         headers = {}
@@ -157,8 +202,8 @@ class Socket(Thread):
         try:
             complete_message = bytearray()
             while True:
-                frame_header = connection.recv(2)
-                if len(frame_header) < 2:
+                frame_header = self._recv_exact(connection, 2)
+                if frame_header is None:
                     return None
 
                 byte1, byte2 = struct.unpack('BB', frame_header)
@@ -172,27 +217,28 @@ class Socket(Thread):
                     return None
 
                 if payload_length == 126:
-                    extended_payload_length = connection.recv(2)
+                    extended_payload_length = self._recv_exact(connection, 2)
+                    if extended_payload_length is None:
+                        return None
                     payload_length = int.from_bytes(extended_payload_length, byteorder='big')
                 elif payload_length == 127:
-                    extended_payload_length = connection.recv(8)
+                    extended_payload_length = self._recv_exact(connection, 8)
+                    if extended_payload_length is None:
+                        return None
                     payload_length = int.from_bytes(extended_payload_length, byteorder='big')
 
-                masking_key = connection.recv(4)
-                payload_data = bytearray()
-                remaining = payload_length
-                while remaining > 0:
-                    chunk = connection.recv(min(remaining, 1024))
-                    if not chunk:
-                        return None
-                    payload_data.extend(chunk)
-                    remaining -= len(chunk)
+                if len(complete_message) + payload_length > MAX_MESSAGE_BYTES:
+                    logger.warning(f'Message too large ({payload_length} bytes); closing connection')
+                    return None
 
-                decoded_bytes = bytearray()
-                for i in range(len(payload_data)):
-                    decoded_bytes.append(payload_data[i] ^ masking_key[i % 4])
+                masking_key = self._recv_exact(connection, 4)
+                if masking_key is None:
+                    return None
+                payload_data = self._recv_exact(connection, payload_length) if payload_length else b''
+                if payload_data is None:
+                    return None
 
-                complete_message.extend(decoded_bytes)
+                complete_message.extend(b ^ masking_key[i % 4] for i, b in enumerate(payload_data))
 
                 if fin:
                     break
