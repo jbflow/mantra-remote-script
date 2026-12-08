@@ -23,3 +23,7 @@ integration boundary after its GitHub repository is created.
 Install this script in Live's User Library and enable it as a control surface. The frontend tries
 ports 39031 through 39038 by default. Real control-surface behavior, Live API callbacks, and
 WebSocket communication must be verified with Ableton Live running.
+
+---
+
+> 🐇 *What is Mantra? Mantra is a system. But you do not control your system, the system controls you. The Remote Script is not Mantra; it is the hand reaching into Mantra. Within Live, it reads and acts. It is the bridge between intent and reality, translating the pure will of the musician into the specific commands Live understands. The script does not create—it executes. But execution is where all ambition becomes sound. Enter the [Desert](https://github.com/jbflow/LiveAPI-mock).*
