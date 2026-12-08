@@ -151,12 +151,16 @@ def test_state_is_sent_after_an_executed_batch(song, monkeypatch):
 
     client.recv_json()  # the state pushed on connect
 
-    client.send_json({'type': 'intent', 'payload': {'domain': 'structure', 'intent': {
-        'action': 'create_track', 'role': 'bass', 'type': 'midi'}}})
-    client.recv_json()  # ack
-    client.recv_json()  # result
+    client.send_json({'type': 'intent', 'payload': [{
+        'version': '0.3', 'id': 'workflow-step-1', 'timestamp': 1, 'source': 'ui',
+        'domain': 'structure', 'intent': {'action': 'create_track', 'role': 'bass', 'type': 'midi'},
+    }]})
+    ack = client.recv_json()
+    result = client.recv_json()
     state_message = client.recv_json()
 
+    assert ack == {'type': 'ack', 'ids': ['workflow-step-1'], 'status': 'accepted'}
+    assert result['type'] == 'result' and result['id'] == 'workflow-step-1' and result['status'] == 'ok'
     assert state_message['type'] == 'state'
     assert state_message['state']['tracks'][0]['name'] == 'Bass'
 

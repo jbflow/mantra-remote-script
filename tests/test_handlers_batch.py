@@ -67,13 +67,23 @@ def test_handler_exception_becomes_an_error_result(song, app, monkeypatch):
 
 @pytest.mark.parametrize('domain, action', [
     ('structure', 'bogus'),
-    ('music', 'transpose'),
+    ('music', 'bogus'),
     ('nonsense', 'play'),
 ])
 def test_unsupported_action(run, domain, action):
     result = run(domain, action)
     assert result == {'id': 'e1', 'status': 'error',
                       'details': {'message': 'unsupported action: %s.%s' % (domain, action)}}
+
+
+def test_music_transpose_is_supported(run, named_track, song):
+    track = named_track('Bass')
+    song.create_scene(-1)
+    clip = track.clip_slots[0].create_clip(4)
+    clip.add_new_notes([Live.Clip.MidiNoteSpecification(60, 0, 1)])
+    result = run('music', 'transpose', target={'track_name': 'Bass', 'clip_name': '1'}, semitones=2)
+    assert result['status'] == 'ok'
+    assert [note.pitch for note in clip.get_all_notes_extended()] == [62]
 
 
 @pytest.mark.parametrize('envelope', [
@@ -96,9 +106,12 @@ def test_registry_lists_every_supported_action():
         'structure': sorted([
             'create_track', 'rename_track', 'duplicate_track', 'remove_track', 'select_track', 'arm_track',
             'disarm_track', 'mute', 'unmute', 'solo', 'unsolo', 'load_device',
-            'select_device', 'rename_device', 'delete_device']),
+            'select_device', 'rename_device', 'delete_device', 'select_clip', 'rename_clip',
+            'delete_clip', 'duplicate_clip', 'select_scene', 'rename_scene', 'delete_scene',
+            'duplicate_scene']),
         'performance': ['trigger_clip', 'trigger_scene'],
         'parameters': ['decrease', 'increase', 'set'],
+        'music': ['add_notes', 'edit_notes', 'quantize', 'remove_notes', 'transpose'],
     }
 
 
