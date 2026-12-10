@@ -4,25 +4,29 @@ This repository contains the Ableton Live control-surface integration. It reads 
 executes MIP intents through Ableton's `_Framework` and Live API. The browser frontend connects
 directly to this script over the existing WebSocket integration.
 
-## Testing
+For user installation and connection steps, follow the central
+[installation guide](https://github.com/jbflow/mantra-docs/blob/main/docs/INSTALLATION.md) and
+[Ableton Live guide](https://github.com/jbflow/mantra-docs/blob/main/docs/ABLETON_LIVE.md).
 
-The automated tests use [LiveAPI-mock](https://github.com/jbflow/LiveAPI-mock/blob/main/README.md),
-an offline mock of Live's Python API. From the sibling `mantra-docker` checkout, run:
+## Tests
+
+The script runs inside Ableton Live and uses Live's bundled Python APIs; it is not a standalone
+Python service. Automated tests use [LiveAPI-mock](https://github.com/jbflow/LiveAPI-mock), an
+offline approximation of Live's API. From the sibling `mantra-docker` checkout, run:
 
 ```sh
 make test-remote-script
 ```
 
-This suite validates behavior against the mock; it is not a substitute for testing inside Ableton
-Live. CI pins its LiveAPI-mock checkout to a specific commit; update that reference when adopting
-a new mock revision. The proposed central Mantra developer guide will document the full pipeline and manual
-integration boundary after its GitHub repository is created.
+CI pins its LiveAPI-mock checkout to a specific commit. Update that reference when intentionally
+adopting a new mock revision. Passing the suite validates behavior against the mock only.
 
 ## Ableton Live integration
 
-Install this script in Live's User Library and enable it as a control surface. The frontend tries
-ports 39031 through 39038 by default. Real control-surface behavior, Live API callbacks, and
-WebSocket communication must be verified with Ableton Live running.
+Install this script in Live's User Library and enable it as a control surface. The script binds to
+`127.0.0.1` on the first available port from `39031` through `39038`; the frontend tries that range
+by default. Verify control-surface loading, Live API callbacks, and the command round-trip with
+Ableton Live running. Mock tests do not establish compatibility with any particular Live version.
 
 ---
 
