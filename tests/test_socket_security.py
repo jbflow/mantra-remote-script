@@ -1,7 +1,6 @@
 """Security and protocol invariants for the local WebSocket boundary."""
 import base64
 import hashlib
-import hmac
 import json
 import os
 import socket
@@ -14,15 +13,16 @@ import pytest
 pytest.importorskip("Live")
 
 import Socket as script_socket  # noqa: E402
+import Security as security  # noqa: E402
 
-TOKEN = 'test-pairing-token'
+PAIRING_CODE = '0427'
 ORIGIN = 'https://mantra.taoflowaudio.com'
 
 
 def make_server(**kwargs):
     return script_socket.Socket(
         None, kwargs.pop('on_message', lambda *_: None),
-        pairing_token=kwargs.pop('pairing_token', TOKEN), **kwargs
+        pairing_code=kwargs.pop('pairing_code', PAIRING_CODE), **kwargs
     )
 
 
@@ -79,36 +79,25 @@ def recv_exact(sock, count):
     return data
 
 
-def auth_response(challenge, token=TOKEN, proof_token=None):
-    nonce = os.urandom(32).hex()
-    signing_token = proof_token if proof_token is not None else token
-    message = 'client:%s:%s' % (challenge['nonce'], nonce)
-    proof = hmac.new(
-        signing_token.encode(), message.encode(), hashlib.sha256
-    ).hexdigest()
+def auth_response(challenge, code=PAIRING_CODE):
     return {
-        'type': 'auth_response',
-        'version': 1,
-        'nonce': nonce,
-        'proof': proof,
+        'type': 'pair_request',
+        'version': 2,
+        'code': code,
+        'remember': False,
     }
 
 
-def authenticate_socket(server, client, token=TOKEN, initial=b''):
+def authenticate_socket(server, client, code=PAIRING_CODE, initial=b''):
     opcode, payload = recv_server_frame(client, initial)
     assert opcode == 0x1
     challenge = json.loads(payload.decode())
-    response = auth_response(challenge, token)
+    response = auth_response(challenge, code)
     client.sendall(masked_frame(json.dumps(response).encode()))
     opcode, payload = recv_server_frame(client)
     assert opcode == 0x1
     confirmation = json.loads(payload.decode())
-    expected = hmac.new(
-        token.encode(),
-        ('server:%s:%s' % (challenge['nonce'], response['nonce'])).encode(),
-        hashlib.sha256,
-    ).hexdigest()
-    assert confirmation['proof'] == expected
+    assert confirmation == {'type': 'auth_ok', 'version': 2}
 
 
 def handshake_request(method='GET', origin=ORIGIN, key=None, version='13'):
@@ -126,7 +115,7 @@ def handshake_request(method='GET', origin=ORIGIN, key=None, version='13'):
     return ('\r\n'.join(lines) + '\r\n\r\n').encode('ascii')
 
 
-def handshake_client(port, pairing_token=TOKEN):
+def open_handshake(port):
     sock = socket.create_connection(('127.0.0.1', port), timeout=2)
     sock.sendall(handshake_request())
     response = b''
@@ -134,7 +123,12 @@ def handshake_client(port, pairing_token=TOKEN):
         response += sock.recv(1024)
     assert b' 101 ' in response.split(b'\r\n', 1)[0]
     unused_header, initial = response.split(b'\r\n\r\n', 1)
-    authenticate_socket(None, sock, pairing_token, initial)
+    return sock, initial
+
+
+def handshake_client(port, pairing_code=PAIRING_CODE):
+    sock, initial = open_handshake(port)
+    authenticate_socket(None, sock, pairing_code, initial)
     return sock
 
 
@@ -157,8 +151,9 @@ def listen(monkeypatch, **kwargs):
 @pytest.mark.parametrize('origin,allowed', [
     ('https://mantra.taoflowaudio.com', True),
     ('http://localhost:3000', True),
-    ('http://127.0.0.1:3000', False),
-    ('http://localhost:3001', False),
+    ('http://127.0.0.1:3000', True),
+    ('http://localhost:3001', True),
+    ('http://192.168.1.20:3000', False),
     ('https://mantra.taoflowaudio.com.evil.com', False),
     ('http://mantra.taoflowaudio.com', False),
     ('https://mantra.taoflowaudio.com/', False),
@@ -169,6 +164,24 @@ def listen(monkeypatch, **kwargs):
 ])
 def test_origin_allow_list(origin, allowed):
     assert script_socket.is_origin_allowed(origin) is allowed
+
+
+def test_pairing_notice_repeats_until_code_expires():
+    now = [0.0]
+    messages = []
+    server = make_server(security_clock=lambda: now[0], pairing_notification_callback=messages.append)
+    server.bound_port = 39031
+
+    assert server.refresh_pairing_notification()
+    now[0] = 0.5
+    assert not server.refresh_pairing_notification()
+    now[0] = 1.0
+    assert server.refresh_pairing_notification()
+    now[0] = 29.0
+    assert server.refresh_pairing_notification()
+    now[0] = 30.0
+    assert not server.refresh_pairing_notification()
+    assert messages == ['Mantra pairing code: 0427'] * 3
 
 
 def test_valid_websocket_handshake_and_accept_value():
@@ -219,7 +232,7 @@ def test_oversized_handshake_is_rejected():
     sender.join(timeout=0.5)
 
 
-def test_valid_authentication_and_server_proof():
+def test_valid_pairing_authentication():
     server = make_server()
     connection, client = socket.socketpair()
     worker = threading.Thread(
@@ -233,8 +246,8 @@ def test_valid_authentication_and_server_proof():
 
 @pytest.mark.parametrize('response_factory', [
     lambda challenge: {'type': 'state', 'state': None},
-    lambda challenge: {'type': 'auth_response'},
-    lambda challenge: auth_response(challenge, proof_token='wrong-token'),
+    lambda challenge: {'type': 'pair_request', 'version': 2},
+    lambda challenge: auth_response(challenge, code='9999'),
 ])
 def test_missing_or_invalid_authentication_is_rejected(response_factory):
     connection, client = socket.socketpair()
@@ -248,8 +261,11 @@ def test_missing_or_invalid_authentication_is_rejected(response_factory):
     client.sendall(masked_frame(json.dumps(response_factory(challenge)).encode()))
     worker.join(timeout=1)
     assert not worker.is_alive()
-    opcode, unused_payload = recv_server_frame(client)
-    assert opcode == 0x8
+    first_opcode, unused_payload = recv_server_frame(client)
+    if first_opcode == 0x1:
+        assert recv_server_frame(client)[0] == 0x8
+    else:
+        assert first_opcode == 0x8
 
 
 def test_repeated_failed_authentication_has_one_attempt_per_connection():
@@ -261,34 +277,173 @@ def test_repeated_failed_authentication_has_one_attempt_per_connection():
         worker.start()
         opcode, payload = recv_server_frame(client)
         client.sendall(masked_frame(json.dumps(auth_response(
-            json.loads(payload.decode()), proof_token='wrong'
+            json.loads(payload.decode()), code='9999'
         )).encode()))
         worker.join(timeout=1)
         assert not worker.is_alive()
+        assert recv_server_frame(client)[0] == 0x1
         assert recv_server_frame(client)[0] == 0x8
 
 
-def test_token_regeneration_invalidates_active_connection_and_updates_file(tmp_path):
-    path = str(tmp_path / 'pairing-token')
-    server = make_server(pairing_token_path=path)
+def test_pairing_code_is_one_use_and_restart_gets_a_new_code(tmp_path):
+    first = make_server(device_store_path=str(tmp_path / 'devices.json'))
+    assert len(first.pairing_code) == 4
+    assert first._pairing.consume(PAIRING_CODE) == 'ok'
+    assert first._pairing.consume(PAIRING_CODE) == 'used'
+    second = make_server(
+        pairing_code='1736',
+        device_store_path=str(tmp_path / 'devices.json'),
+    )
+    assert second.pairing_code != first.pairing_code
+
+
+def _public_jwk(private_value):
+    point = security._point_multiply(
+        private_value, (security.P256_GX, security.P256_GY)
+    )
+    encode = lambda value: base64.urlsafe_b64encode(
+        value.to_bytes(32, 'big')
+    ).rstrip(b'=').decode('ascii')
+    return {
+        'kty': 'EC',
+        'crv': 'P-256',
+        'x': encode(point[0]),
+        'y': encode(point[1]),
+        'ext': True,
+    }
+
+
+def _signature(message, private_value, nonce):
+    digest = int.from_bytes(hashlib.sha256(message).digest(), 'big')
+    point = security._point_multiply(
+        nonce, (security.P256_GX, security.P256_GY)
+    )
+    r = point[0] % security.P256_N
+    s = (pow(nonce, security.P256_N - 2, security.P256_N)
+         * (digest + r * private_value)) % security.P256_N
+    raw = r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode('ascii')
+
+
+def test_remembered_device_public_key_persists_and_authenticates(tmp_path):
+    path = str(tmp_path / 'devices.json')
+    server = make_server(device_store_path=path)
+    connection, client = socket.socketpair()
+    worker = threading.Thread(
+        target=server._authenticate_connection, args=(connection,)
+    )
+    worker.start()
+    opcode, payload = recv_server_frame(client)
+    assert opcode == 0x1
+    public_key = _public_jwk(7)
+    client.sendall(masked_frame(json.dumps({
+        'type': 'pair_request',
+        'version': 2,
+        'code': PAIRING_CODE,
+        'remember': True,
+        'device_id': 'device-remembered-0001',
+        'public_key': public_key,
+    }).encode()))
+    assert json.loads(recv_server_frame(client)[1]) == {
+        'type': 'auth_ok', 'version': 2
+    }
+    worker.join(timeout=1)
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    with open(path) as store:
+        persisted = json.load(store)
+    assert persisted['devices']['device-remembered-0001']['public_key'] == public_key
+
+    restarted = make_server(pairing_code='9999', device_store_path=path)
+    connection, client = socket.socketpair()
+    worker = threading.Thread(
+        target=restarted._authenticate_connection, args=(connection,)
+    )
+    worker.start()
+    unused_opcode, payload = recv_server_frame(client)
+    challenge = json.loads(payload.decode())
+    client.sendall(masked_frame(json.dumps({
+        'type': 'device_auth',
+        'version': 2,
+        'device_id': 'device-remembered-0001',
+        'signature': _signature(
+            ('mantra-auth-v2:' + challenge['nonce']).encode('ascii'), 7, 11
+        ),
+    }).encode()))
+    assert json.loads(recv_server_frame(client)[1])['type'] == 'auth_ok'
+    worker.join(timeout=1)
+    assert not worker.is_alive()
+
+
+def test_device_signature_must_match_challenge(tmp_path):
+    server = make_server(device_store_path=str(tmp_path / 'devices.json'))
+    server._devices.remember('device-remembered-0001', _public_jwk(7))
+    connection, client = socket.socketpair()
+    worker = threading.Thread(
+        target=server._authenticate_connection, args=(connection,)
+    )
+    worker.start()
+    unused_opcode, payload = recv_server_frame(client)
+    challenge = json.loads(payload.decode())
+    client.sendall(masked_frame(json.dumps({
+        'type': 'device_auth',
+        'version': 2,
+        'device_id': 'device-remembered-0001',
+        'signature': _signature(b'mantra-auth-v2:wrong-challenge', 7, 13),
+    }).encode()))
+    worker.join(timeout=1)
+    assert recv_server_frame(client)[0] == 0x1
+    assert recv_server_frame(client)[0] == 0x8
+
+
+def test_pairing_expires_and_locks_after_five_attempts():
+    now = [0]
+    pairing = security.PairingManager('0427', lambda: now[0])
+    assert [pairing.consume('9999') for unused in range(5)] == [
+        'invalid', 'invalid', 'invalid', 'invalid', 'locked'
+    ]
+    assert pairing.consume('0427') == 'locked'
+
+    expiring = security.PairingManager('0427', lambda: now[0])
+    now[0] = 31
+    assert expiring.consume('0427') == 'expired'
+
+
+def test_revoking_device_removes_credential_and_active_session(tmp_path):
+    path = str(tmp_path / 'devices.json')
+    server = make_server(device_store_path=path)
+    server._devices.remember('device-remembered-0001', _public_jwk(7))
     active, peer = socket.socketpair()
     server.connection = active
-    old_token = server._pairing_token
-    server.regenerate_pairing_token()
-    new_token = open(path).read().strip()
-    assert new_token != old_token
-    assert os.stat(path).st_mode & 0o777 == 0o600
+    server._connection_devices[active] = 'device-remembered-0001'
+    server.revoke_device('device-remembered-0001')
     assert server.connection is None
+    assert server._devices.get('device-remembered-0001') is None
     assert peer.recv(1) == b''
 
 
-def test_existing_pairing_token_is_reused_after_server_restart(tmp_path):
-    path = str(tmp_path / 'pairing-token')
-    first = make_server(pairing_token_path=path)
-    token = open(path).read().strip()
-    second = make_server(pairing_token_path=path)
-    assert second._pairing_token == token
-    assert open(path).read().strip() == first._pairing_token == token
+def test_authenticated_revocation_removes_device_without_invoking_application(tmp_path):
+    invoked = []
+    server = make_server(
+        device_store_path=str(tmp_path / 'devices.json'),
+        on_message=lambda message, connection: invoked.append(message),
+    )
+    server._devices.remember('device-remembered-0001', _public_jwk(7))
+    connection, client = socket.socketpair()
+    server.connection = connection
+    server._connection_devices[connection] = 'device-remembered-0001'
+    client.sendall(masked_frame(json.dumps({
+        'type': 'revoke_device',
+        'version': 2,
+        'device_id': 'device-remembered-0001',
+    }).encode()))
+    message = server.receive_message(connection)
+    assert server._revoke_requested_device(connection, message) is True
+    assert server._devices.get('device-remembered-0001') is None
+    assert invoked == []
+    assert json.loads(recv_server_frame(client)[1]) == {
+        'type': 'device_revoked', 'version': 2, 'device_id': 'device-remembered-0001'
+    }
+    assert security.DeviceStore(str(tmp_path / 'devices.json')).get('device-remembered-0001') is None
 
 
 def test_unauthenticated_client_cannot_invoke_application_callback(monkeypatch):
@@ -304,7 +459,7 @@ def test_unauthenticated_client_cannot_invoke_application_callback(monkeypatch):
         opcode, payload = recv_server_frame(client, initial)
         challenge = json.loads(payload.decode())
         client.sendall(masked_frame(json.dumps(
-            auth_response(challenge, proof_token='wrong')
+            auth_response(challenge, code='9999')
         ).encode()))
         recv_server_frame(client)
         time.sleep(0.05)
@@ -405,8 +560,21 @@ def test_authenticated_connection_replacement_closes_old_only(monkeypatch):
     server, port = listen(
         monkeypatch, on_connect_callback=lambda connection: connections.append(connection)
     )
+    server._devices.remember('device-remembered-0001', _public_jwk(7))
     first = handshake_client(port)
-    second = handshake_client(port)
+    second, initial = open_handshake(port)
+    opcode, payload = recv_server_frame(second, initial)
+    assert opcode == 0x1
+    nonce = json.loads(payload.decode())['nonce']
+    second.sendall(masked_frame(json.dumps({
+        'type': 'device_auth',
+        'version': 2,
+        'device_id': 'device-remembered-0001',
+        'signature': _signature(
+            ('mantra-auth-v2:' + nonce).encode('ascii'), 7, 17
+        ),
+    }).encode()))
+    assert recv_server_frame(second)[0] == 0x1
     try:
         deadline = time.time() + 1
         while len(connections) < 2 and time.time() < deadline:

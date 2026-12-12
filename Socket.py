@@ -1,10 +1,8 @@
 import base64
 import hashlib
-import hmac
 import json
 import os
 import queue
-import secrets
 import select
 import socket
 import struct
@@ -26,6 +24,21 @@ except ImportError:
     start_port = 39031
     end_port = 39038
 
+try:
+    from .Security import (
+        DeviceStore,
+        PairingManager,
+        DEFAULT_DEVICE_STORE_PATH,
+        verify_signature,
+    )
+except ImportError:
+    from Security import (
+        DeviceStore,
+        PairingManager,
+        DEFAULT_DEVICE_STORE_PATH,
+        verify_signature,
+    )
+
 MAX_MESSAGE_BYTES = 1024 * 1024
 MAX_HANDSHAKE_BYTES = 8192
 MAX_CONTROL_BYTES = 125
@@ -36,13 +49,11 @@ IDLE_TIMEOUT_SECONDS = 300
 SEND_TIMEOUT_SECONDS = 5
 MAX_CONNECTION_THREADS = 4
 OUTGOING_QUEUE_SIZE = 32
-AUTH_PROTOCOL_VERSION = 1
+AUTH_PROTOCOL_VERSION = 2
+PAIRING_NOTICE_INTERVAL_SECONDS = 1
 ALLOWED_WEB_ORIGINS = (
     'https://mantra.taoflowaudio.com',
     'http://localhost:3000',
-)
-DEFAULT_PAIRING_TOKEN_PATH = os.path.join(
-    os.path.expanduser('~'), '.mantra', 'pairing-token'
 )
 HEADER_NAME_CHARACTERS = set(string.ascii_letters + string.digits + "!#$%&'*+-.^_`|~")
 
@@ -75,43 +86,9 @@ def is_origin_allowed(origin):
         parsed.port
     except (ValueError, UnicodeError):
         return False
-    return origin.lower() in ALLOWED_WEB_ORIGINS
-
-
-def create_pairing_token():
-    return secrets.token_urlsafe(32)
-
-
-def read_pairing_token(path):
-    try:
-        with open(path, 'r') as token_file:
-            token = token_file.read(4096).strip()
-        if (
-            32 <= len(token) <= 256
-            and all(
-                character in string.ascii_letters + string.digits + '_-'
-                for character in token
-            )
-        ):
-            return token
-    except OSError:
-        return None
-    logger.warning('Existing Mantra pairing token was invalid; regenerating it')
-    return None
-
-
-def write_pairing_token(path, token):
-    directory = os.path.dirname(path)
-    if directory:
-        if not os.path.isdir(directory):
-            os.makedirs(directory, mode=0o700)
-        os.chmod(directory, 0o700)
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(descriptor, token.encode('ascii') + b'\n')
-    finally:
-        os.close(descriptor)
-    os.chmod(path, 0o600)
+    return origin.lower() in ALLOWED_WEB_ORIGINS or (
+        parsed.scheme == 'http' and parsed.hostname in ('localhost', '127.0.0.1', '::1')
+    )
 
 
 class Socket(Thread):
@@ -120,21 +97,20 @@ class Socket(Thread):
         c_instance,
         on_message_callback,
         on_connect_callback=None,
-        pairing_token=None,
-        pairing_token_path=None,
         pairing_notification_callback=None,
+        pairing_code=None,
+        device_store_path=None,
+        security_clock=None,
     ):
         Thread.__init__(self)
         self._c_instance = c_instance
         self._on_message_callback = on_message_callback
         self._on_connect_callback = on_connect_callback
         self._pairing_notification_callback = pairing_notification_callback
-        self._pairing_token_path = pairing_token_path or DEFAULT_PAIRING_TOKEN_PATH
-        persisted_token = None
-        if pairing_token is None and (pairing_token_path is not None or c_instance is not None):
-            persisted_token = read_pairing_token(self._pairing_token_path)
-        self._pairing_token = pairing_token or persisted_token or create_pairing_token()
+        self._pairing = PairingManager(pairing_code, security_clock)
+        self._devices = DeviceStore(device_store_path)
         self.socket = None
+        self.bound_port = None
         self.connection = None
         self._connection_lock = Lock()
         self._wire_lock = Lock()
@@ -143,20 +119,29 @@ class Socket(Thread):
         self._outgoing = queue.Queue(maxsize=OUTGOING_QUEUE_SIZE)
         self._stopping = False
         self._connections = set()
+        self._connection_devices = {}
         self._handler_threads = set()
         self._sender_thread = None
+        self._last_pairing_notice = None
+        self._security_clock = security_clock or time.monotonic
         self.daemon = True
 
-        if pairing_token_path is not None or c_instance is not None:
-            self._store_pairing_token()
+    @property
+    def pairing_code(self):
+        return self._pairing.code
 
-    def _store_pairing_token(self):
-        try:
-            write_pairing_token(self._pairing_token_path, self._pairing_token)
-        except OSError as error:
-            logger.error('Unable to store Mantra pairing token: %s', error)
-            return
-        message = 'Mantra pairing token saved to %s' % self._pairing_token_path
+    def refresh_pairing_notification(self):
+        """Refresh Live's short message-bar timeout until the pairing code expires."""
+        if self.bound_port is None or not self._pairing.available():
+            return False
+        now = self._security_clock()
+        if (
+            self._last_pairing_notice is not None
+            and now - self._last_pairing_notice < PAIRING_NOTICE_INTERVAL_SECONDS
+        ):
+            return False
+        self._last_pairing_notice = now
+        message = 'Mantra pairing code: %s' % self._pairing.code
         try:
             if self._pairing_notification_callback is not None:
                 self._pairing_notification_callback(message)
@@ -165,13 +150,22 @@ class Socket(Thread):
             else:
                 logger.info(message)
         except (AttributeError, OSError, RuntimeError) as error:
-            logger.warning('Unable to display Mantra pairing token location: %s', error)
+            logger.warning('Unable to display Mantra pairing details: %s', error)
+        return True
 
-    def regenerate_pairing_token(self):
-        with self._auth_lock:
-            self._pairing_token = create_pairing_token()
-        self._store_pairing_token()
+    def invalidate(self):
+        self._pairing.invalidate()
         self._close_authenticated_connection()
+
+    def revoke_device(self, device_id):
+        self._devices.forget(device_id)
+        with self._connection_lock:
+            connection = self.connection
+            active_device = self._connection_devices.get(connection)
+            if active_device != device_id:
+                connection = None
+        if connection is not None:
+            self._close_authenticated_connection()
 
     def run(self):
         self._sender_thread = Thread(target=self._send_loop, daemon=True)
@@ -191,7 +185,8 @@ class Socket(Thread):
         for port in range(start_port, end_port + 1):
             try:
                 listener.bind(('127.0.0.1', port))
-                logger.info('Server started on port %s', port)
+                self.bound_port = port
+                logger.info('Server started on ws://127.0.0.1:%s', port)
                 break
             except socket.error as error:
                 logger.warning('Port %s is unavailable: %s', port, error)
@@ -261,6 +256,8 @@ class Socket(Thread):
                 with self._connection_lock:
                     if self.connection is not connection:
                         break
+                if self._revoke_requested_device(connection, message):
+                    break
                 self._on_message_callback(message, connection)
         except WebSocketProtocolError as error:
             self._close_with_code(connection, error.close_code)
@@ -275,15 +272,42 @@ class Socket(Thread):
                     self.connection = None
                     logger.info('Authenticated client disconnected')
             with self._threads_lock:
+                self._connection_devices.pop(connection, None)
+            with self._threads_lock:
                 self._connections.discard(connection)
             self._close_connection(connection)
 
+    def _revoke_requested_device(self, connection, message):
+        try:
+            request = json.loads(message)
+        except (TypeError, ValueError):
+            return False
+        if (
+            not isinstance(request, dict)
+            or request.get('type') != 'revoke_device'
+            or request.get('version') != AUTH_PROTOCOL_VERSION
+        ):
+            return False
+        with self._threads_lock:
+            device_id = self._connection_devices.get(connection)
+        if device_id is None:
+            return False
+        self._devices.forget(device_id)
+        self._send_frame(connection, 0x1, json.dumps({
+            'type': 'device_revoked',
+            'version': AUTH_PROTOCOL_VERSION,
+            'device_id': device_id,
+        }, separators=(',', ':')).encode('utf-8'))
+        self._close_authenticated_connection()
+        return True
+
     def _authenticate_connection(self, connection):
-        server_nonce = secrets.token_hex(32)
+        server_nonce = os.urandom(32).hex()
         challenge = json.dumps({
             'type': 'auth_challenge',
             'version': AUTH_PROTOCOL_VERSION,
             'nonce': server_nonce,
+            'pairing_available': self._pairing.available(),
         }, separators=(',', ':'))
         self._send_frame(connection, 0x1, challenge.encode('utf-8'))
 
@@ -306,27 +330,35 @@ class Socket(Thread):
             return False
         if (
             not isinstance(response, dict)
-            or response.get('type') != 'auth_response'
             or response.get('version') != AUTH_PROTOCOL_VERSION
-            or not self._valid_nonce(response.get('nonce'))
-            or not self._valid_proof(response.get('proof'))
         ):
             self._close_with_code(connection, 1008)
             logger.warning('Authentication response was invalid')
             return False
 
-        client_nonce = response['nonce']
-        expected = self._proof('client', server_nonce, client_nonce)
-        if not hmac.compare_digest(expected, response['proof'].lower()):
+        if response.get('type') == 'pair_request':
+            result = self._pair_response(response)
+        elif response.get('type') == 'device_auth':
+            result = self._authenticate_device(response, server_nonce)
+        else:
+            result = 'invalid'
+        if result != 'ok':
+            self._send_frame(connection, 0x1, json.dumps({
+                'type': 'auth_error',
+                'version': AUTH_PROTOCOL_VERSION,
+                'code': result,
+            }, separators=(',', ':')).encode('utf-8'))
             self._close_with_code(connection, 1008)
-            logger.warning('Client authentication failed')
+            logger.warning('Client authentication failed: %s', result)
             return False
 
         confirmation = json.dumps({
             'type': 'auth_ok',
             'version': AUTH_PROTOCOL_VERSION,
-            'proof': self._proof('server', server_nonce, client_nonce),
         }, separators=(',', ':'))
+        if response.get('type') == 'device_auth' or response.get('remember') is True:
+            with self._threads_lock:
+                self._connection_devices[connection] = response.get('device_id')
         self._send_frame(connection, 0x1, confirmation.encode('utf-8'))
         return True
 
@@ -339,13 +371,32 @@ class Socket(Thread):
         except ValueError:
             return False
 
-    _valid_proof = _valid_nonce
+    def _pair_response(self, response):
+        result = self._pairing.consume(response.get('code'))
+        if result != 'ok':
+            return result
+        remember = response.get('remember') is True
+        if not remember:
+            return 'ok'
+        try:
+            self._devices.remember(
+                response.get('device_id'), response.get('public_key')
+            )
+        except (OSError, TypeError, ValueError) as error:
+            logger.error('Unable to remember Mantra device: %s', error)
+            return 'invalid_device'
+        return 'ok'
 
-    def _proof(self, role, server_nonce, client_nonce):
-        message = '%s:%s:%s' % (role, server_nonce, client_nonce)
-        with self._auth_lock:
-            token = self._pairing_token.encode('utf-8')
-        return hmac.new(token, message.encode('ascii'), hashlib.sha256).hexdigest()
+    def _authenticate_device(self, response, server_nonce):
+        device_id = response.get('device_id')
+        public_key = self._devices.get(device_id)
+        if public_key is None:
+            return 'unknown_device'
+        signature = response.get('signature')
+        if not isinstance(signature, str):
+            return 'invalid_signature'
+        message = ('mantra-auth-v2:' + server_nonce).encode('ascii')
+        return 'ok' if verify_signature(public_key, message, signature) else 'invalid_signature'
 
     def perform_handshake(self, connection):
         try:
@@ -701,6 +752,8 @@ class Socket(Thread):
 
     def disconnect(self):
         self._stopping = True
+        self._pairing.invalidate()
+        self.bound_port = None
         self._close_authenticated_connection()
         listener = self.socket
         if listener is not None:

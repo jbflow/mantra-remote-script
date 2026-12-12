@@ -8,24 +8,60 @@ relevant parts of Mantra._handle_message/send_state, exactly like test_mip_contr
 """
 import base64
 import hashlib
-import hmac
 import json
 import os
 import socket
 import struct
 import time
 import threading
+import tempfile
 
 import pytest
 
 Live = pytest.importorskip("Live")
 
 import Socket as script_socket  # noqa: E402
+import Security as security  # noqa: E402
 from Protocol import Protocol  # noqa: E402
 from State import StatePublisher  # noqa: E402
 from handlers import execute_batch  # noqa: E402
 
-PAIRING_TOKEN = 'test-pairing-token'
+PAIRING_CODE = '0427'
+DEVICE_ID = 'device-state-report-001'
+DEVICE_PRIVATE = 7
+
+
+def _encode_coordinate(value):
+    return base64.urlsafe_b64encode(value.to_bytes(32, 'big')).rstrip(b'=').decode('ascii')
+
+
+def _public_jwk():
+    point = security._point_multiply(
+        DEVICE_PRIVATE, (security.P256_GX, security.P256_GY)
+    )
+    return {
+        'kty': 'EC',
+        'crv': 'P-256',
+        'x': _encode_coordinate(point[0]),
+        'y': _encode_coordinate(point[1]),
+        'ext': True,
+    }
+
+
+def _device_signature(nonce):
+    message = ('mantra-auth-v2:' + nonce).encode('ascii')
+    digest = int.from_bytes(hashlib.sha256(message).digest(), 'big')
+    signing_nonce = 17
+    point = security._point_multiply(
+        signing_nonce, (security.P256_GX, security.P256_GY)
+    )
+    r = point[0] % security.P256_N
+    s = (
+        pow(signing_nonce, security.P256_N - 2, security.P256_N)
+        * (digest + r * DEVICE_PRIVATE)
+    ) % security.P256_N
+    raw = r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode('ascii')
 
 
 class _Script:
@@ -60,7 +96,7 @@ class _Script:
 class _Client:
     """A minimal WebSocket client: masked text frames out, unmasked frames back."""
 
-    def __init__(self, port, pairing_token=PAIRING_TOKEN):
+    def __init__(self, port, pairing_code=PAIRING_CODE):
         self.sock = self._connect(port)
         self.buffer = b''
         key = base64.b64encode(os.urandom(16)).decode('ascii')
@@ -73,29 +109,17 @@ class _Client:
         assert b' 101 ' in response.split(b'\r\n')[0]
         self.buffer = response.split(b'\r\n\r\n', 1)[1]
         challenge = self.recv_json()
-        client_nonce = os.urandom(32).hex()
-        proof = self._proof(pairing_token, 'client', challenge['nonce'], client_nonce)
         self.send_json({
-            'type': 'auth_response',
-            'version': 1,
-            'nonce': client_nonce,
-            'proof': proof,
+            'type': 'device_auth',
+            'version': 2,
+            'device_id': DEVICE_ID,
+            'signature': _device_signature(challenge['nonce']),
         })
         confirmation = self.recv_json()
         assert confirmation == {
             'type': 'auth_ok',
-            'version': 1,
-            'proof': self._proof(
-                pairing_token, 'server', challenge['nonce'], client_nonce
-            ),
+            'version': 2,
         }
-
-    @staticmethod
-    def _proof(token, role, server_nonce, client_nonce):
-        message = '%s:%s:%s' % (role, server_nonce, client_nonce)
-        return hmac.new(
-            token.encode('utf-8'), message.encode('ascii'), hashlib.sha256
-        ).hexdigest()
 
     @staticmethod
     def _connect(port):
@@ -149,9 +173,16 @@ def _listen_on_free_port(monkeypatch, on_message, on_connect):
         port = probe.getsockname()[1]
     monkeypatch.setattr(script_socket, 'start_port', port)
     monkeypatch.setattr(script_socket, 'end_port', port)
+    store_directory = tempfile.TemporaryDirectory()
     server = script_socket.Socket(
-        None, on_message, on_connect_callback=on_connect, pairing_token=PAIRING_TOKEN
+        None,
+        on_message,
+        on_connect_callback=on_connect,
+        pairing_code=PAIRING_CODE,
+        device_store_path=store_directory.name + '/devices.json',
     )
+    server._test_store_directory = store_directory
+    server._devices.remember(DEVICE_ID, _public_jwk())
     server.start()
     return server, port
 

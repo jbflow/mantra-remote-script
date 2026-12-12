@@ -411,6 +411,9 @@ def test_mock_timer_publishes_independent_live_changes(song, named_track, monkey
         def disconnect(self):
             self.connection = None
 
+        def refresh_pairing_notification(self):
+            pass
+
     surface_module.ControlSurface = ControlSurface
     monkeypatch.setitem(sys.modules, 'mantra_test', package)
     monkeypatch.setitem(sys.modules, '_Framework', framework)

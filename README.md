@@ -6,25 +6,30 @@ directly to this script over the existing WebSocket integration.
 
 ## Local pairing and trust model
 
-The WebSocket boundary uses explicit mutual authentication. The first Remote Script launch
-generates a cryptographically random pairing token and writes it to `~/.mantra/pairing-token` with
-owner-only permissions. Later launches reuse that token. Ableton displays that path when the
-control surface loads. Copy the token from that file into the frontend's **Pairing token** field
-once. The token is never sent over the WebSocket and is never logged; the browser and script prove
-possession with HMAC-SHA256 responses bound to fresh per-connection nonces.
+Each Live launch generates a cryptographically random four-digit code. Live's message bar repeats
+the code for 30 seconds. Enter it in the frontend on the same computer. It is one-use, expires
+after 30 seconds, and is disabled after five failed attempts.
 
-The browser remains unauthenticated and the Remote Script remains unavailable to MIP operations
-until both proofs succeed. A fake process occupying another port can observe an HMAC proof for its
-own nonce, but it cannot derive the pairing token or produce the valid server proof expected by the
-browser. Exact Origin checks remain an additional browser defense rather than a credential.
+The browser creates an ECDSA P-256 key pair. The private
+key is generated as a non-extractable Web Crypto key and stored in IndexedDB; the host stores only
+the device ID and public JWK in `~/.mantra/remembered-devices.json`. Subsequent connections sign a
+fresh server nonce and do not send the pairing code.
 
-Normal Live restarts, browser refreshes, and connection failures reuse the stored pairing token and
-do not require another copy. Explicitly regenerating or deleting the token invalidates the prior
-pairing. Per-connection nonces and proofs become invalid immediately when a connection or server
-stops.
-The token file and browser preference use local operating-system and browser protections; this does
-not defend against privileged malware or untrusted code already running with the same operating-
-system user identity. Do not copy the pairing token to other pages or services.
+The pairing code is single-use, so only one new device can be paired during each 30-second code
+window. Restarting the control surface generates a new code. Remembered devices reconnect without
+that code. The current protocol intentionally permits one active client connection; connecting a
+new authenticated device replaces the previous active session.
+
+No application callback can run until pairing or device authentication succeeds. Closing Live
+closes active and pending connections, expires the launch code, and discards in-memory
+authentication state. Remembered public credentials remain on the host so a later Live launch can
+recognize the device; they can be revoked by removing the corresponding entry/file.
+
+The transport is standard `ws://` on localhost with no TLS or certificates. Remote devices are not
+supported. Chrome may ask permission for the hosted HTTPS app to connect to local software.
+Remembered-device authentication requires Web Crypto in a secure context, such as HTTPS or
+localhost. Origin checks provide defense in depth and are not the credential. This does not protect
+against privileged malware or untrusted code already running as the same operating-system user.
 
 For user installation and connection steps, follow the central
 [installation guide](https://github.com/jbflow/mantra-docs/blob/main/docs/INSTALLATION.md) and
@@ -46,9 +51,19 @@ adopting a new mock revision. Passing the suite validates behavior against the m
 ## Ableton Live integration
 
 Install this script in Live's User Library and enable it as a control surface. The script binds to
-`127.0.0.1` on the first available port from `39031` through `39038`; the frontend tries that range
-by default. Verify control-surface loading, Live API callbacks, and the command round-trip with
-Ableton Live running. Mock tests do not establish compatibility with any particular Live version.
+IPv4 loopback on the first available port from `39031` through `39038`. The frontend searches this
+range automatically.
+
+## Python and Ableton compatibility
+
+The supported floor is Live 12.3.6, whose Remote Script runtime is Python 3.11.3 and whose API
+stubs are used by `LiveAPI-mock`. The source deliberately avoids depending on a newer syntax level,
+because Live owns and embeds the interpreter. Python 3.11 is the minimum for Mantra's standalone
+tools and mock, not the installer requirement for Live. Live 13 beta is not yet supported or assumed
+to use a specific future Python version.
+
+Verify control-surface loading, Live API callbacks, and the command round-trip with Ableton Live
+running. Mock tests do not establish real-Live compatibility.
 
 ---
 
