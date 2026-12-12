@@ -1,0 +1,454 @@
+"""Security and protocol invariants for the local WebSocket boundary."""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import socket
+import struct
+import threading
+import time
+
+import pytest
+
+pytest.importorskip("Live")
+
+import Socket as script_socket  # noqa: E402
+
+TOKEN = 'test-pairing-token'
+ORIGIN = 'https://mantra.taoflowaudio.com'
+
+
+def make_server(**kwargs):
+    return script_socket.Socket(
+        None, kwargs.pop('on_message', lambda *_: None),
+        pairing_token=kwargs.pop('pairing_token', TOKEN), **kwargs
+    )
+
+
+def masked_frame(payload, opcode=0x1, fin=True, rsv=0, masked=True, length=None):
+    first = (0x80 if fin else 0) | rsv | opcode
+    marker = 0x80 if masked else 0
+    actual_length = len(payload)
+    encoded_length = actual_length if length is None else length
+    if encoded_length <= 125:
+        header = bytes([first, marker | encoded_length])
+        extension = b''
+    elif encoded_length <= 65535:
+        header = bytes([first, marker | 126])
+        extension = struct.pack('!H', encoded_length)
+    else:
+        header = bytes([first, marker | 127])
+        extension = struct.pack('!Q', encoded_length)
+    if not masked:
+        return header + extension + payload
+    key = b'\x01\x02\x03\x04'
+    body = bytes(byte ^ key[index % 4] for index, byte in enumerate(payload))
+    return header + extension + key + body
+
+
+def recv_server_frame(sock, initial=b''):
+    buffer = bytearray(initial)
+
+    def take(count):
+        while len(buffer) < count:
+            chunk = sock.recv(count - len(buffer))
+            if not chunk:
+                raise ConnectionError('socket closed')
+            buffer.extend(chunk)
+        result = bytes(buffer[:count])
+        del buffer[:count]
+        return result
+
+    first, second = struct.unpack('!BB', take(2))
+    length = second & 0x7f
+    if length == 126:
+        length = struct.unpack('!H', take(2))[0]
+    elif length == 127:
+        length = struct.unpack('!Q', take(8))[0]
+    return first & 0x0f, take(length)
+
+
+def recv_exact(sock, count):
+    data = b''
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise ConnectionError('socket closed')
+        data += chunk
+    return data
+
+
+def auth_response(challenge, token=TOKEN, proof_token=None):
+    nonce = os.urandom(32).hex()
+    signing_token = proof_token if proof_token is not None else token
+    message = 'client:%s:%s' % (challenge['nonce'], nonce)
+    proof = hmac.new(
+        signing_token.encode(), message.encode(), hashlib.sha256
+    ).hexdigest()
+    return {
+        'type': 'auth_response',
+        'version': 1,
+        'nonce': nonce,
+        'proof': proof,
+    }
+
+
+def authenticate_socket(server, client, token=TOKEN, initial=b''):
+    opcode, payload = recv_server_frame(client, initial)
+    assert opcode == 0x1
+    challenge = json.loads(payload.decode())
+    response = auth_response(challenge, token)
+    client.sendall(masked_frame(json.dumps(response).encode()))
+    opcode, payload = recv_server_frame(client)
+    assert opcode == 0x1
+    confirmation = json.loads(payload.decode())
+    expected = hmac.new(
+        token.encode(),
+        ('server:%s:%s' % (challenge['nonce'], response['nonce'])).encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    assert confirmation['proof'] == expected
+
+
+def handshake_request(method='GET', origin=ORIGIN, key=None, version='13'):
+    key = key or base64.b64encode(os.urandom(16)).decode('ascii')
+    lines = [
+        '%s / HTTP/1.1' % method,
+        'Host: 127.0.0.1',
+        'Upgrade: websocket',
+        'Connection: keep-alive, Upgrade',
+        'Sec-WebSocket-Key: %s' % key,
+        'Sec-WebSocket-Version: %s' % version,
+    ]
+    if origin is not None:
+        lines.append('Origin: %s' % origin)
+    return ('\r\n'.join(lines) + '\r\n\r\n').encode('ascii')
+
+
+def handshake_client(port, pairing_token=TOKEN):
+    sock = socket.create_connection(('127.0.0.1', port), timeout=2)
+    sock.sendall(handshake_request())
+    response = b''
+    while b'\r\n\r\n' not in response:
+        response += sock.recv(1024)
+    assert b' 101 ' in response.split(b'\r\n', 1)[0]
+    unused_header, initial = response.split(b'\r\n\r\n', 1)
+    authenticate_socket(None, sock, pairing_token, initial)
+    return sock
+
+
+def listen(monkeypatch, **kwargs):
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    monkeypatch.setattr(script_socket, 'start_port', port)
+    monkeypatch.setattr(script_socket, 'end_port', port)
+    server = make_server(**kwargs)
+    server.start()
+    deadline = time.time() + 2
+    while server.socket is None or server.socket.getsockname() != ('127.0.0.1', port):
+        if time.time() > deadline:
+            raise AssertionError('server did not bind')
+        time.sleep(0.01)
+    return server, port
+
+
+@pytest.mark.parametrize('origin,allowed', [
+    ('https://mantra.taoflowaudio.com', True),
+    ('http://localhost:3000', True),
+    ('http://127.0.0.1:3000', False),
+    ('http://localhost:3001', False),
+    ('https://mantra.taoflowaudio.com.evil.com', False),
+    ('http://mantra.taoflowaudio.com', False),
+    ('https://mantra.taoflowaudio.com/', False),
+    ('null', False),
+    (None, False),
+    (' https://mantra.taoflowaudio.com', False),
+    ('https://mantra.taoflowaudio.com\r\nX-Evil: yes', False),
+])
+def test_origin_allow_list(origin, allowed):
+    assert script_socket.is_origin_allowed(origin) is allowed
+
+
+def test_valid_websocket_handshake_and_accept_value():
+    server = make_server()
+    connection, client = socket.socketpair()
+    key = 'dGhlIHNhbXBsZSBub25jZQ=='
+    client.sendall(handshake_request(key=key))
+    assert server.perform_handshake(connection) is True
+    response = client.recv(4096)
+    assert b' 101 ' in response
+    assert b'Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=' in response
+
+
+@pytest.mark.parametrize('request_bytes,status', [
+    (handshake_request(method='POST'), b' 405 '),
+    (handshake_request(version='12'), b' 400 '),
+    (handshake_request(origin=None), b' 403 '),
+    (handshake_request(origin='https://evil.example'), b' 403 '),
+    (handshake_request(key='not-base64'), b' 400 '),
+    (b'GET / HTTP/1.1\r\nBad Header\r\n\r\n', b' 400 '),
+])
+def test_invalid_handshakes_are_rejected(request_bytes, status):
+    connection, client = socket.socketpair()
+    client.sendall(request_bytes)
+    assert make_server().perform_handshake(connection) is False
+    response = client.recv(4096)
+    assert status in response
+
+
+def test_incomplete_handshake_times_out(monkeypatch):
+    monkeypatch.setattr(script_socket, 'HANDSHAKE_TIMEOUT_SECONDS', 0.05)
+    connection, client = socket.socketpair()
+    started = time.monotonic()
+    assert make_server().perform_handshake(connection) is False
+    assert time.monotonic() - started < 0.5
+
+
+def test_oversized_handshake_is_rejected():
+    connection, client = socket.socketpair()
+    request = (
+        b'GET / HTTP/1.1\r\nX-Large: '
+        + b'a' * script_socket.MAX_HANDSHAKE_BYTES
+        + b'\r\n\r\n'
+    )
+    sender = threading.Thread(target=client.sendall, args=(request,), daemon=True)
+    sender.start()
+    assert make_server().perform_handshake(connection) is False
+    sender.join(timeout=0.5)
+
+
+def test_valid_authentication_and_server_proof():
+    server = make_server()
+    connection, client = socket.socketpair()
+    worker = threading.Thread(
+        target=server._authenticate_connection, args=(connection,)
+    )
+    worker.start()
+    authenticate_socket(server, client)
+    worker.join(timeout=1)
+    assert not worker.is_alive()
+
+
+@pytest.mark.parametrize('response_factory', [
+    lambda challenge: {'type': 'state', 'state': None},
+    lambda challenge: {'type': 'auth_response'},
+    lambda challenge: auth_response(challenge, proof_token='wrong-token'),
+])
+def test_missing_or_invalid_authentication_is_rejected(response_factory):
+    connection, client = socket.socketpair()
+    server = make_server()
+    worker = threading.Thread(
+        target=server._authenticate_connection, args=(connection,)
+    )
+    worker.start()
+    opcode, payload = recv_server_frame(client)
+    challenge = json.loads(payload.decode())
+    client.sendall(masked_frame(json.dumps(response_factory(challenge)).encode()))
+    worker.join(timeout=1)
+    assert not worker.is_alive()
+    opcode, unused_payload = recv_server_frame(client)
+    assert opcode == 0x8
+
+
+def test_repeated_failed_authentication_has_one_attempt_per_connection():
+    for unused_index in range(3):
+        connection, client = socket.socketpair()
+        worker = threading.Thread(
+            target=make_server()._authenticate_connection, args=(connection,)
+        )
+        worker.start()
+        opcode, payload = recv_server_frame(client)
+        client.sendall(masked_frame(json.dumps(auth_response(
+            json.loads(payload.decode()), proof_token='wrong'
+        )).encode()))
+        worker.join(timeout=1)
+        assert not worker.is_alive()
+        assert recv_server_frame(client)[0] == 0x8
+
+
+def test_token_regeneration_invalidates_active_connection_and_updates_file(tmp_path):
+    path = str(tmp_path / 'pairing-token')
+    server = make_server(pairing_token_path=path)
+    active, peer = socket.socketpair()
+    server.connection = active
+    old_token = server._pairing_token
+    server.regenerate_pairing_token()
+    new_token = open(path).read().strip()
+    assert new_token != old_token
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    assert server.connection is None
+    assert peer.recv(1) == b''
+
+
+def test_existing_pairing_token_is_reused_after_server_restart(tmp_path):
+    path = str(tmp_path / 'pairing-token')
+    first = make_server(pairing_token_path=path)
+    token = open(path).read().strip()
+    second = make_server(pairing_token_path=path)
+    assert second._pairing_token == token
+    assert open(path).read().strip() == first._pairing_token == token
+
+
+def test_unauthenticated_client_cannot_invoke_application_callback(monkeypatch):
+    invoked = []
+    server, port = listen(monkeypatch, on_message=lambda message, connection: invoked.append(message))
+    client = socket.create_connection(('127.0.0.1', port), timeout=2)
+    try:
+        client.sendall(handshake_request())
+        response = b''
+        while b'\r\n\r\n' not in response:
+            response += client.recv(1024)
+        unused_header, initial = response.split(b'\r\n\r\n', 1)
+        opcode, payload = recv_server_frame(client, initial)
+        challenge = json.loads(payload.decode())
+        client.sendall(masked_frame(json.dumps(
+            auth_response(challenge, proof_token='wrong')
+        ).encode()))
+        recv_server_frame(client)
+        time.sleep(0.05)
+        assert invoked == []
+    finally:
+        client.close()
+        server.disconnect()
+
+
+def test_oversized_and_noncanonical_lengths_are_rejected_before_payload_read():
+    for frame in (
+        b'\x81\xff' + struct.pack('!Q', script_socket.MAX_MESSAGE_BYTES + 1),
+        b'\x81\xfe' + struct.pack('!H', 125),
+        b'\x81\xff' + struct.pack('!Q', 1 << 63),
+    ):
+        connection, client = socket.socketpair()
+        client.sendall(frame)
+        with pytest.raises(script_socket.WebSocketProtocolError):
+            make_server().receive_message(connection)
+
+
+@pytest.mark.parametrize('frame', [
+    masked_frame(b'hello', masked=False),
+    masked_frame(b'hello', opcode=0x2),
+    masked_frame(b'hello', opcode=0x0),
+    masked_frame(b'hello', fin=False),
+    masked_frame(b'hello', rsv=0x40),
+    masked_frame(b'', opcode=0x9, fin=False),
+    masked_frame(b'x' * 126, opcode=0x9),
+])
+def test_malformed_frames_are_rejected(frame):
+    connection, client = socket.socketpair()
+    client.sendall(frame)
+    with pytest.raises(script_socket.WebSocketProtocolError):
+        make_server().receive_message(connection)
+
+
+def test_text_frame_decoding_and_invalid_utf8():
+    server = make_server()
+    connection, client = socket.socketpair()
+    client.sendall(masked_frame(b'hello'))
+    assert server.receive_message(connection) == 'hello'
+
+    invalid_connection, invalid_client = socket.socketpair()
+    invalid_client.sendall(masked_frame(b'\xff'))
+    with pytest.raises(script_socket.WebSocketProtocolError) as error:
+        server.receive_message(invalid_connection)
+    assert error.value.close_code == 1007
+
+
+def test_ping_is_answered_with_pong_and_reading_continues():
+    connection, client = socket.socketpair()
+    client.sendall(
+        masked_frame(b'probe', opcode=0x9) + masked_frame(b'next')
+    )
+    assert make_server().receive_message(connection) == 'next'
+    opcode, payload = recv_server_frame(client)
+    assert (opcode, payload) == (0xa, b'probe')
+
+
+def test_close_frame_is_echoed():
+    connection, client = socket.socketpair()
+    client.sendall(masked_frame(struct.pack('!H', 1000), opcode=0x8))
+    assert make_server().receive_message(connection) is None
+    assert recv_server_frame(client) == (0x8, struct.pack('!H', 1000))
+
+
+def test_unsolicited_pong_is_ignored_and_reading_continues():
+    connection, client = socket.socketpair()
+    client.sendall(masked_frame(b'ignored', opcode=0xa) + masked_frame(b'next'))
+    assert make_server().receive_message(connection) == 'next'
+    client.settimeout(0.05)
+    with pytest.raises(socket.timeout):
+        client.recv(1)
+
+
+def test_slow_incomplete_frame_is_bounded(monkeypatch):
+    connection, client = socket.socketpair()
+    server = make_server()
+    client.sendall(masked_frame(b'hello')[:2])
+    started = time.monotonic()
+    assert server.receive_message(
+        connection, deadline=time.monotonic() + 0.05
+    ) is None
+    assert time.monotonic() - started < 0.5
+
+
+def test_idle_connection_is_bounded(monkeypatch):
+    monkeypatch.setattr(script_socket, 'IDLE_TIMEOUT_SECONDS', 0.05)
+    connection, unused_client = socket.socketpair()
+    started = time.monotonic()
+    assert make_server().receive_message(connection) is None
+    assert time.monotonic() - started < 0.5
+
+
+def test_authenticated_connection_replacement_closes_old_only(monkeypatch):
+    connections = []
+    server, port = listen(
+        monkeypatch, on_connect_callback=lambda connection: connections.append(connection)
+    )
+    first = handshake_client(port)
+    second = handshake_client(port)
+    try:
+        deadline = time.time() + 1
+        while len(connections) < 2 and time.time() < deadline:
+            time.sleep(0.01)
+        assert len(connections) == 2
+        assert server.connection is not first
+        with pytest.raises(ConnectionError):
+            recv_exact(first, 1)
+    finally:
+        first.close()
+        second.close()
+        server.disconnect()
+
+
+def test_shutdown_closes_listener_active_and_pending_connections(monkeypatch):
+    server, port = listen(monkeypatch)
+    authenticated = handshake_client(port)
+    pending = socket.create_connection(('127.0.0.1', port), timeout=1)
+    try:
+        server.disconnect()
+        authenticated.settimeout(1)
+        pending.settimeout(1)
+        assert authenticated.recv(1) == b''
+        assert pending.recv(1) == b''
+    finally:
+        authenticated.close()
+        pending.close()
+
+
+def test_connection_worker_limit_rejects_excess_pending_clients(monkeypatch):
+    monkeypatch.setattr(script_socket, 'MAX_CONNECTION_THREADS', 2)
+    server, port = listen(monkeypatch)
+    clients = [
+        socket.create_connection(('127.0.0.1', port), timeout=2),
+        socket.create_connection(('127.0.0.1', port), timeout=2),
+    ]
+    rejected = socket.create_connection(('127.0.0.1', port), timeout=2)
+    try:
+        rejected.settimeout(1)
+        assert rejected.recv(1) == b''
+    finally:
+        for client in clients:
+            client.close()
+        rejected.close()
+        server.disconnect()

@@ -386,8 +386,17 @@ def test_mock_timer_publishes_independent_live_changes(song, named_track, monkey
         def disconnect(self):
             pass
 
+        def show_message(self, message):
+            pass
+
     class FakeSocket:
-        def __init__(self, instance, on_message, on_connect_callback=None):
+        def __init__(
+            self,
+            instance,
+            on_message,
+            on_connect_callback=None,
+            pairing_notification_callback=None,
+        ):
             self.connection = None
             self.on_connect = on_connect_callback
             self.sent = []

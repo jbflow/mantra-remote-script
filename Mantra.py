@@ -20,7 +20,12 @@ class Mantra(ControlSurface):
         with self.component_guard():
             self.protocol = Protocol(self)
             self.message_queue = queue.Queue()
-            self.socket = Socket(c_instance, self.socket_callback, on_connect_callback=self.queue_state)
+            self.socket = Socket(
+                c_instance,
+                self.socket_callback,
+                on_connect_callback=self.queue_state,
+                pairing_notification_callback=self.show_message,
+            )
             self.state_publisher = StatePublisher(self.song, self.application, self.socket.send_message)
             self._state_connection = None
             self.socket.start()
@@ -58,7 +63,7 @@ class Mantra(ControlSurface):
             self.state_publisher.publish()
 
     def socket_callback(self, msg_text, connection):
-        logger.info(f'Socket callback invoked with: {msg_text}')
+        logger.debug('Socket callback invoked')
         self.message_queue.put((connection, msg_text))
 
     def process_queue(self):
@@ -89,6 +94,10 @@ class Mantra(ControlSurface):
                 self.send_state()
             else:
                 self.socket.send_message(json.dumps(response))
-        except Exception as e:
-            logger.error(f'Error processing message: {e}')
-            self.socket.send_message(json.dumps({'type': 'error', 'code': 'INTERNAL_ERROR', 'message': str(e)}))
+        except Exception:
+            logger.error('Error processing authenticated message')
+            self.socket.send_message(json.dumps({
+                'type': 'error',
+                'code': 'INTERNAL_ERROR',
+                'message': 'Unable to process request',
+            }))
