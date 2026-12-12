@@ -5,6 +5,8 @@ The script side is the real Socket and Protocol, running handlers.execute_batch 
 needs Ableton's ControlSurface, so _Script.on_message mirrors Mantra._handle_message.
 """
 import base64
+import hashlib
+import hmac
 import json
 import os
 import socket
@@ -22,6 +24,7 @@ from handlers import execute_batch  # noqa: E402
 
 EXAMPLES = Path(__file__).resolve().parents[2] / 'musical-intent-protocol' / 'examples'
 DOMAINS = {'transport', 'structure', 'parameters', 'performance'}
+PAIRING_TOKEN = 'test-pairing-token'
 
 
 # ------------------------------------------------------------------ examples and their expectations
@@ -200,16 +203,43 @@ class _Script:
 class _Client:
     """A minimal WebSocket client: masked text frames out, unmasked frames back."""
 
-    def __init__(self, port):
+    def __init__(self, port, pairing_token=PAIRING_TOKEN):
         self.sock = self._connect(port)
+        self.buffer = b''
         key = base64.b64encode(os.urandom(16)).decode('ascii')
-        self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n'
+        self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://mantra.taoflowaudio.com\r\nUpgrade: websocket\r\n'
                            'Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n'
                            % key).encode('ascii'))
         response = b''
         while b'\r\n\r\n' not in response:
             response += self.sock.recv(1024)
         assert b' 101 ' in response.split(b'\r\n')[0]
+        self.buffer = response.split(b'\r\n\r\n', 1)[1]
+        challenge = self.recv_json()
+        client_nonce = os.urandom(32).hex()
+        self.send_json({
+            'type': 'auth_response',
+            'version': 1,
+            'nonce': client_nonce,
+            'proof': self._proof(
+                pairing_token, 'client', challenge['nonce'], client_nonce
+            ),
+        })
+        confirmation = self.recv_json()
+        assert confirmation == {
+            'type': 'auth_ok',
+            'version': 1,
+            'proof': self._proof(
+                pairing_token, 'server', challenge['nonce'], client_nonce
+            ),
+        }
+
+    @staticmethod
+    def _proof(token, role, server_nonce, client_nonce):
+        message = '%s:%s:%s' % (role, server_nonce, client_nonce)
+        return hmac.new(
+            token.encode('utf-8'), message.encode('ascii'), hashlib.sha256
+        ).hexdigest()
 
     @staticmethod
     def _connect(port):
@@ -247,12 +277,12 @@ class _Client:
         return ack, results
 
     def _recv_exact(self, count):
-        data = b''
-        while len(data) < count:
-            chunk = self.sock.recv(count - len(data))
+        while len(self.buffer) < count:
+            chunk = self.sock.recv(count - len(self.buffer))
             if not chunk:
                 raise ConnectionError('script closed the connection')
-            data += chunk
+            self.buffer += chunk
+        data, self.buffer = self.buffer[:count], self.buffer[count:]
         return data
 
     def close(self):
@@ -268,7 +298,9 @@ def script_port():
         patch.setattr(script_socket, 'start_port', port)
         patch.setattr(script_socket, 'end_port', port)
         script = _Script()
-        server = script_socket.Socket(None, script.on_message)
+        server = script_socket.Socket(
+            None, script.on_message, pairing_token=PAIRING_TOKEN
+        )
         script.socket = server
         server.start()
         yield port

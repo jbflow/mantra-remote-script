@@ -52,6 +52,10 @@ class Protocol:
             ack = {'type': 'ack', 'ids': ids, 'status': 'accepted'}
             return 'intent', {'ack': ack, 'results': results}
 
-        except Exception as e:
-            logger.error(f'Error handling intent: {e}')
-            return None, {'type': 'error', 'code': 'INTERNAL_ERROR', 'message': str(e)}
+        except Exception:
+            logger.error('Error handling authenticated intent')
+            return None, {
+                'type': 'error',
+                'code': 'INTERNAL_ERROR',
+                'message': 'Unable to process request',
+            }

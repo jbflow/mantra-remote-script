@@ -7,6 +7,8 @@ Mantra itself needs Ableton's ControlSurface (unavailable outside Live), so _Scr
 relevant parts of Mantra._handle_message/send_state, exactly like test_mip_contract.py does.
 """
 import base64
+import hashlib
+import hmac
 import json
 import os
 import socket
@@ -22,6 +24,8 @@ import Socket as script_socket  # noqa: E402
 from Protocol import Protocol  # noqa: E402
 from State import StatePublisher  # noqa: E402
 from handlers import execute_batch  # noqa: E402
+
+PAIRING_TOKEN = 'test-pairing-token'
 
 
 class _Script:
@@ -56,11 +60,11 @@ class _Script:
 class _Client:
     """A minimal WebSocket client: masked text frames out, unmasked frames back."""
 
-    def __init__(self, port):
+    def __init__(self, port, pairing_token=PAIRING_TOKEN):
         self.sock = self._connect(port)
         self.buffer = b''
         key = base64.b64encode(os.urandom(16)).decode('ascii')
-        self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n'
+        self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://mantra.taoflowaudio.com\r\nUpgrade: websocket\r\n'
                            'Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n'
                            % key).encode('ascii'))
         response = b''
@@ -68,6 +72,30 @@ class _Client:
             response += self.sock.recv(1024)
         assert b' 101 ' in response.split(b'\r\n')[0]
         self.buffer = response.split(b'\r\n\r\n', 1)[1]
+        challenge = self.recv_json()
+        client_nonce = os.urandom(32).hex()
+        proof = self._proof(pairing_token, 'client', challenge['nonce'], client_nonce)
+        self.send_json({
+            'type': 'auth_response',
+            'version': 1,
+            'nonce': client_nonce,
+            'proof': proof,
+        })
+        confirmation = self.recv_json()
+        assert confirmation == {
+            'type': 'auth_ok',
+            'version': 1,
+            'proof': self._proof(
+                pairing_token, 'server', challenge['nonce'], client_nonce
+            ),
+        }
+
+    @staticmethod
+    def _proof(token, role, server_nonce, client_nonce):
+        message = '%s:%s:%s' % (role, server_nonce, client_nonce)
+        return hmac.new(
+            token.encode('utf-8'), message.encode('ascii'), hashlib.sha256
+        ).hexdigest()
 
     @staticmethod
     def _connect(port):
@@ -121,7 +149,9 @@ def _listen_on_free_port(monkeypatch, on_message, on_connect):
         port = probe.getsockname()[1]
     monkeypatch.setattr(script_socket, 'start_port', port)
     monkeypatch.setattr(script_socket, 'end_port', port)
-    server = script_socket.Socket(None, on_message, on_connect_callback=on_connect)
+    server = script_socket.Socket(
+        None, on_message, on_connect_callback=on_connect, pairing_token=PAIRING_TOKEN
+    )
     server.start()
     return server, port
 
@@ -222,6 +252,9 @@ def test_slow_client_does_not_block_publisher_and_is_disconnected():
 
         def close(self):
             self.closed.set()
+
+        def settimeout(self, timeout):
+            pass
 
     server = script_socket.Socket(None, lambda message, connection: None)
     connection = SlowConnection()
