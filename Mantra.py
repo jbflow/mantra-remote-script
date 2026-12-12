@@ -67,6 +67,7 @@ class Mantra(ControlSurface):
         self.message_queue.put((connection, msg_text))
 
     def process_queue(self):
+        self.socket.refresh_pairing_notification()
         while not self.message_queue.empty():
             connection, msg_text = self.message_queue.get()
             if self.socket.connection is not connection:

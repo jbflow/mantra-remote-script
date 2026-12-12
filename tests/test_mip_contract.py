@@ -5,8 +5,6 @@ The script side is the real Socket and Protocol, running handlers.execute_batch 
 needs Ableton's ControlSurface, so _Script.on_message mirrors Mantra._handle_message.
 """
 import base64
-import hashlib
-import hmac
 import json
 import os
 import socket
@@ -24,7 +22,7 @@ from handlers import execute_batch  # noqa: E402
 
 EXAMPLES = Path(__file__).resolve().parents[2] / 'musical-intent-protocol' / 'examples'
 DOMAINS = {'transport', 'structure', 'parameters', 'performance'}
-PAIRING_TOKEN = 'test-pairing-token'
+PAIRING_CODE = '0427'
 
 
 # ------------------------------------------------------------------ examples and their expectations
@@ -203,7 +201,7 @@ class _Script:
 class _Client:
     """A minimal WebSocket client: masked text frames out, unmasked frames back."""
 
-    def __init__(self, port, pairing_token=PAIRING_TOKEN):
+    def __init__(self, port, pairing_code=PAIRING_CODE):
         self.sock = self._connect(port)
         self.buffer = b''
         key = base64.b64encode(os.urandom(16)).decode('ascii')
@@ -216,30 +214,17 @@ class _Client:
         assert b' 101 ' in response.split(b'\r\n')[0]
         self.buffer = response.split(b'\r\n\r\n', 1)[1]
         challenge = self.recv_json()
-        client_nonce = os.urandom(32).hex()
         self.send_json({
-            'type': 'auth_response',
-            'version': 1,
-            'nonce': client_nonce,
-            'proof': self._proof(
-                pairing_token, 'client', challenge['nonce'], client_nonce
-            ),
+            'type': 'pair_request',
+            'version': 2,
+            'code': pairing_code,
+            'remember': False,
         })
         confirmation = self.recv_json()
         assert confirmation == {
             'type': 'auth_ok',
-            'version': 1,
-            'proof': self._proof(
-                pairing_token, 'server', challenge['nonce'], client_nonce
-            ),
+            'version': 2,
         }
-
-    @staticmethod
-    def _proof(token, role, server_nonce, client_nonce):
-        message = '%s:%s:%s' % (role, server_nonce, client_nonce)
-        return hmac.new(
-            token.encode('utf-8'), message.encode('ascii'), hashlib.sha256
-        ).hexdigest()
 
     @staticmethod
     def _connect(port):
@@ -299,7 +284,7 @@ def script_port():
         patch.setattr(script_socket, 'end_port', port)
         script = _Script()
         server = script_socket.Socket(
-            None, script.on_message, pairing_token=PAIRING_TOKEN
+            None, script.on_message, pairing_code=PAIRING_CODE
         )
         script.socket = server
         server.start()
