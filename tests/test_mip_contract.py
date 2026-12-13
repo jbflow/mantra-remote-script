@@ -20,7 +20,12 @@ import Socket as script_socket  # noqa: E402
 from Protocol import Protocol  # noqa: E402
 from handlers import execute_batch  # noqa: E402
 
-EXAMPLES = Path(__file__).resolve().parents[2] / 'musical-intent-protocol' / 'examples'
+EXAMPLES = Path(
+    os.environ.get(
+        'MIP_EXAMPLES',
+        Path(__file__).resolve().parents[2] / 'musical-intent-protocol' / 'examples',
+    )
+)
 DOMAINS = {'transport', 'structure', 'parameters', 'performance'}
 PAIRING_CODE = '0427'
 

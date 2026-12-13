@@ -40,6 +40,7 @@ jobs:
       - name: Run Remote Script tests with LiveAPI-mock
         env:
           PYTHONPATH: ${{ github.workspace }}/LiveAPI-mock
+          MIP_EXAMPLES: ${{ github.workspace }}/musical-intent-protocol/examples
         run: |
           python -c "import Live"
           python -m pytest --import-mode=importlib --rootdir=tests tests -v
