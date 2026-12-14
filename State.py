@@ -92,6 +92,12 @@ def build_state(song, application, ids=None, browser_cache=None):
         ids.unavailable_display_values.discard(key)
         return number(value)
 
+    def readable(obj, name, default=None):
+        try:
+            return getattr(obj, name, default)
+        except (AttributeError, RuntimeError):
+            return default
+
     def add(obj, entity_type, name, parent_id, index, **fields):
         entity_id = ids.get(obj, entity_type)
         entities.append(dict(id=entity_id, type=entity_type, name=name, parent_id=parent_id,
@@ -156,7 +162,14 @@ def build_state(song, application, ids=None, browser_cache=None):
     def add_track(track, index, kind):
         group_id = ids.existing(track.group_track, 'track') if track.is_grouped else None
         track_id = add(track, 'track', track.name, group_id or session_id, index, kind=kind,
-                       group_id=group_id, is_group=bool(track.is_foldable))
+                       group_id=group_id, is_group=bool(track.is_foldable),
+                       monitoring_state=int(readable(track, 'current_monitoring_state', -1))
+                       if kind not in ('return', 'master') else None,
+                       input_routing=readable(track, 'current_input_routing'),
+                       input_sub_routing=readable(track, 'current_input_sub_routing'),
+                       output_routing=readable(track, 'current_output_routing'),
+                       output_sub_routing=readable(track, 'current_output_sub_routing'),
+                       is_collapsed=bool(readable(track.view, 'is_collapsed', False)))
         mixer = track.mixer_device
         mixer_id = add(mixer, 'device', 'Mixer', track_id, -1, kind='mixer')
         add_parameters([mixer.volume, mixer.panning] + list(mixer.sends), mixer_id)
@@ -214,6 +227,8 @@ def build_state(song, application, ids=None, browser_cache=None):
     if ancestor is None:
         selected_device_id = None
     selected_device_name = selected_device.name if selected_device_id else None
+    selected_chain = song.view.selected_chain if selected_track_id else None
+    selected_chain_id = ids.existing(selected_chain, 'chain') if selected_chain is not None else None
     state = {
         'session_id': session_id,
         'entities': entities,
@@ -227,6 +242,8 @@ def build_state(song, application, ids=None, browser_cache=None):
         'selected_device': selected_device_name,
         'selected_track_id': selected_track_id,
         'selected_device_id': selected_device_id,
+        'selected_chain_id': selected_chain_id,
+        'selected_chain': selected_chain.name if selected_chain_id else None,
         'selected_scene_id': ids.existing(song.view.selected_scene, 'scene')
         if song.view.selected_scene is not None else None,
         'selected_clip_slot_id': ids.existing(song.view.highlighted_clip_slot, 'clip_slot')

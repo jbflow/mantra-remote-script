@@ -1,9 +1,9 @@
 try:
-    from ..Targets import (ActionError, find_browser_item, find_clip, find_clip_slot, find_scene, find_track,
-                           locate_track)
+    from ..Targets import (ActionError, BROWSER_ALL, find_browser_item, find_clip, find_clip_slot,
+                           find_scene, find_track, locate_track)
 except (ImportError, ValueError):
-    from Targets import (ActionError, find_browser_item, find_clip, find_clip_slot, find_scene, find_track,
-                         locate_track)
+    from Targets import (ActionError, BROWSER_ALL, find_browser_item, find_clip, find_clip_slot,
+                         find_scene, find_track, locate_track)
 
 
 class Domain(object):
@@ -38,6 +38,13 @@ def text(payload, key):
     return value.strip()
 
 
+def boolean(payload, key):
+    value = payload.get(key)
+    if not isinstance(value, bool):
+        raise ActionError('missing or invalid field: %s' % key)
+    return value
+
+
 def pick(items, payload, index_key, name_key, label):
     """Picks an item by 0-based index_key, or by case-insensitive name under name_key."""
     if index_key in payload:
@@ -61,3 +68,51 @@ def find_device(track, payload):
 def focus_track(song, track):
     if song.view.selected_track != track:
         song.view.selected_track = track
+
+
+def resolve_device(track, payload):
+    device = find_device(track, payload)
+    if device is None:
+        raise ActionError('device not found')
+    return device
+
+
+def insertion_index(items, destination, label='destination'):
+    """Resolve Live's 0-based insertion positions and before/after destinations."""
+    if destination is None:
+        return len(items)
+    if isinstance(destination, (int, float)) and not isinstance(destination, bool):
+        if int(destination) != destination or not 0 <= destination <= len(items):
+            raise ActionError('%s index out of range: %s' % (label, destination))
+        return int(destination)
+    if not isinstance(destination, dict):
+        raise ActionError('invalid %s' % label)
+    relative = destination.get('position') or destination.get('placement') \
+        or destination.get('relation')
+    relative_to = destination.get('relative_to', destination.get('anchor'))
+    if isinstance(relative_to, dict):
+        destination = dict(destination)
+        for key, value in relative_to.items():
+            destination.setdefault(key, value)
+    if relative in ('start', 'beginning'):
+        return 0
+    if relative in ('end', 'append'):
+        return len(items)
+    reference = destination.get('index')
+    if reference is None:
+        reference = destination.get('%s_index' % label)
+    if isinstance(reference, (int, float)) and not isinstance(reference, bool):
+        index = int(reference)
+        if index != reference or not 0 <= index < len(items):
+            raise ActionError('%s index out of range: %s' % (label, reference))
+        return index + (relative == 'after')
+    names = ('scene_name', 'track_name', 'name')
+    reference = next((destination.get(key) for key in names
+                      if destination.get(key) is not None), None)
+    if reference is not None:
+        matches = [i for i, item in enumerate(items)
+                   if str(getattr(item, 'name', '')).strip().lower() ==
+                   str(reference).strip().lower()]
+        if len(matches) == 1:
+            return matches[0] + (relative == 'after')
+    raise ActionError('invalid %s' % label)

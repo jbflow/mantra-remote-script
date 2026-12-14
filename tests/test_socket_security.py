@@ -172,6 +172,9 @@ def test_pairing_notice_repeats_until_code_expires():
     server = make_server(security_clock=lambda: now[0], pairing_notification_callback=messages.append)
     server.bound_port = 39031
 
+    assert not server.refresh_pairing_notification()
+    assert messages == []
+    server._pairing_notice_active = True
     assert server.refresh_pairing_notification()
     now[0] = 0.5
     assert not server.refresh_pairing_notification()
@@ -244,6 +247,64 @@ def test_valid_pairing_authentication():
     assert not worker.is_alive()
 
 
+def test_pairing_start_generates_and_displays_code_then_authenticates(tmp_path):
+    messages = []
+    server = make_server(
+        pairing_code=None,
+        device_store_path=str(tmp_path / 'devices.json'),
+        pairing_notification_callback=messages.append,
+    )
+    server.bound_port = 39031
+    connection, client = socket.socketpair()
+    worker = threading.Thread(
+        target=server._authenticate_connection, args=(connection,)
+    )
+    worker.start()
+
+    opcode, payload = recv_server_frame(client)
+    assert opcode == 0x1
+    assert json.loads(payload.decode())['pairing_available'] is False
+    assert server.refresh_pairing_notification() is False
+    assert messages == []
+
+    client.sendall(masked_frame(json.dumps({
+        'type': 'pairing_start', 'version': 2,
+    }).encode()))
+    opcode, payload = recv_server_frame(client)
+    assert opcode == 0x1
+    assert json.loads(payload.decode()) == {
+        'type': 'pairing_required',
+        'version': 2,
+        'expires_in': security.PAIRING_LIFETIME_SECONDS,
+    }
+    assert len(server.pairing_code) == 4
+    assert server.refresh_pairing_notification() is True
+    assert messages == ['Mantra pairing code: %s' % server.pairing_code]
+
+    client.sendall(masked_frame(json.dumps({
+        'type': 'pair_request',
+        'version': 2,
+        'code': server.pairing_code,
+        'remember': True,
+        'device_id': 'device-new-00000001',
+        'public_key': _public_jwk(7),
+    }).encode()))
+    assert json.loads(recv_server_frame(client)[1]) == {
+        'type': 'auth_ok', 'version': 2,
+    }
+    worker.join(timeout=1)
+    assert not worker.is_alive()
+    assert server.refresh_pairing_notification() is False
+
+
+def test_interrupted_pairing_can_resume_with_same_live_code():
+    pairing = security.PairingManager()
+    first, unused_expires_in = pairing.start()
+    again, unused_expires_in = pairing.start()
+    assert again == first
+    assert pairing.available()
+
+
 @pytest.mark.parametrize('response_factory', [
     lambda challenge: {'type': 'state', 'state': None},
     lambda challenge: {'type': 'pair_request', 'version': 2},
@@ -285,16 +346,30 @@ def test_repeated_failed_authentication_has_one_attempt_per_connection():
         assert recv_server_frame(client)[0] == 0x8
 
 
-def test_pairing_code_is_one_use_and_restart_gets_a_new_code(tmp_path):
+def test_pairing_code_is_generated_on_demand_and_replaced_after_use(tmp_path):
     first = make_server(device_store_path=str(tmp_path / 'devices.json'))
-    assert len(first.pairing_code) == 4
+    assert first.pairing_code == PAIRING_CODE
     assert first._pairing.consume(PAIRING_CODE) == 'ok'
-    assert first._pairing.consume(PAIRING_CODE) == 'used'
-    second = make_server(
-        pairing_code='1736',
-        device_store_path=str(tmp_path / 'devices.json'),
-    )
-    assert second.pairing_code != first.pairing_code
+    next_code, unused_expires_in = first._pairing.start()
+    assert len(next_code) == 4
+    assert first._pairing.available()
+
+
+def test_production_pairing_starts_only_when_requested():
+    server = script_socket.Socket(None, lambda *_: None)
+    assert server.pairing_code is None
+    code, expires_in = server._pairing.start()
+    assert len(code) == 4
+    assert expires_in == security.PAIRING_LIFETIME_SECONDS
+
+
+def test_expired_pairing_can_be_started_again():
+    now = [0]
+    pairing = security.PairingManager('0427', lambda: now[0])
+    now[0] = 31
+    code, expires_in = pairing.start()
+    assert len(code) == 4
+    assert expires_in == security.PAIRING_LIFETIME_SECONDS
 
 
 def _public_jwk(private_value):
@@ -444,6 +519,31 @@ def test_authenticated_revocation_removes_device_without_invoking_application(tm
         'type': 'device_revoked', 'version': 2, 'device_id': 'device-remembered-0001'
     }
     assert security.DeviceStore(str(tmp_path / 'devices.json')).get('device-remembered-0001') is None
+
+
+def test_authenticated_client_cannot_revoke_another_device(tmp_path):
+    server = make_server(device_store_path=str(tmp_path / 'devices.json'))
+    server._devices.remember('device-remembered-0001', _public_jwk(7))
+    server._devices.remember('device-remembered-0002', _public_jwk(9))
+    connection, client = socket.socketpair()
+    server.connection = connection
+    server._connection_devices[connection] = 'device-remembered-0001'
+    client.sendall(masked_frame(json.dumps({
+        'type': 'revoke_device',
+        'version': 2,
+        'device_id': 'device-remembered-0002',
+    }).encode()))
+
+    assert server._revoke_requested_device(
+        connection, server.receive_message(connection)
+    ) is True
+    assert json.loads(recv_server_frame(client)[1]) == {
+        'type': 'error',
+        'code': 'BAD_REQUEST',
+        'message': 'Cannot revoke a different device identity',
+    }
+    assert server._devices.get('device-remembered-0001') is not None
+    assert server._devices.get('device-remembered-0002') is not None
 
 
 def test_unauthenticated_client_cannot_invoke_application_callback(monkeypatch):

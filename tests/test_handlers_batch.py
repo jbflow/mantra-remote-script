@@ -102,16 +102,23 @@ def test_registry_lists_every_supported_action():
     assert {domain: sorted(handler.actions) for domain, handler in REGISTRY.items()} == {
         'transport': sorted([
             'play', 'stop', 'record', 'toggle_record', 'locate', 'set_tempo', 'set_time_signature',
-            'metronome_on', 'metronome_off', 'loop_on', 'loop_off', 'set_loop', 'undo', 'redo']),
+            'metronome_on', 'metronome_off', 'loop_on', 'loop_off', 'set_loop', 'undo', 'redo',
+            'create_locator', 'rename_locator', 'delete_locator', 'locate_cue']),
         'structure': sorted([
             'create_track', 'rename_track', 'duplicate_track', 'remove_track', 'select_track', 'arm_track',
             'disarm_track', 'mute', 'unmute', 'solo', 'unsolo', 'load_device',
             'select_device', 'rename_device', 'delete_device', 'select_clip', 'rename_clip',
             'delete_clip', 'duplicate_clip', 'select_scene', 'rename_scene', 'delete_scene',
-            'duplicate_scene']),
-        'performance': ['trigger_clip', 'trigger_scene'],
+            'duplicate_scene', 'move_track', 'group_tracks', 'set_track_monitoring',
+            'set_track_routing', 'set_track_visibility', 'duplicate_device', 'move_device',
+            'create_rack', 'select_chain', 'move_chain', 'duplicate_chain', 'delete_chain',
+            'set_macro', 'create_clip', 'move_clip', 'set_clip_properties', 'create_scene',
+            'move_scene']),
+        'performance': ['record_clip', 'stop_all_clips', 'stop_clip', 'stop_scene',
+                        'trigger_clip', 'trigger_scene'],
         'parameters': ['decrease', 'increase', 'set'],
         'music': ['add_notes', 'edit_notes', 'quantize', 'remove_notes', 'transpose'],
+        'browser': ['back', 'load', 'navigate', 'search', 'select'],
     }
 
 

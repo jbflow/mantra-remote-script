@@ -8,6 +8,7 @@ from .common import ActionError
 from .parameters import ParametersHandler
 from .music import MusicHandler
 from .performance import PerformanceHandler
+from .browser import BrowserHandler
 from .structure import StructureHandler
 from .transport import TransportHandler
 
@@ -17,6 +18,7 @@ REGISTRY = {
     'performance': PerformanceHandler(),
     'parameters': ParametersHandler(),
     'music': MusicHandler(),
+    'browser': BrowserHandler(),
 }
 
 

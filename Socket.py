@@ -123,6 +123,7 @@ class Socket(Thread):
         self._handler_threads = set()
         self._sender_thread = None
         self._last_pairing_notice = None
+        self._pairing_notice_active = False
         self._security_clock = security_clock or time.monotonic
         self.daemon = True
 
@@ -132,7 +133,11 @@ class Socket(Thread):
 
     def refresh_pairing_notification(self):
         """Refresh Live's short message-bar timeout until the pairing code expires."""
-        if self.bound_port is None or not self._pairing.available():
+        if (
+            self.bound_port is None
+            or not self._pairing_notice_active
+            or not self._pairing.available()
+        ):
             return False
         now = self._security_clock()
         if (
@@ -292,6 +297,13 @@ class Socket(Thread):
             device_id = self._connection_devices.get(connection)
         if device_id is None:
             return False
+        if request.get('device_id') != device_id:
+            self._send_frame(connection, 0x1, json.dumps({
+                'type': 'error',
+                'code': 'BAD_REQUEST',
+                'message': 'Cannot revoke a different device identity',
+            }, separators=(',', ':')).encode('utf-8'))
+            return True
         self._devices.forget(device_id)
         self._send_frame(connection, 0x1, json.dumps({
             'type': 'device_revoked',
@@ -336,21 +348,55 @@ class Socket(Thread):
             logger.warning('Authentication response was invalid')
             return False
 
-        if response.get('type') == 'pair_request':
+        if response.get('type') == 'pairing_start':
+            code, expires_in = self._pairing.start()
+            if code is None:
+                self._send_auth_error(connection, 'locked', expires_in)
+                return False
+            self._pairing_notice_active = True
+            self._last_pairing_notice = None
+            self._send_frame(connection, 0x1, json.dumps({
+                'type': 'pairing_required',
+                'version': AUTH_PROTOCOL_VERSION,
+                'expires_in': expires_in,
+            }, separators=(',', ':')).encode('utf-8'))
+            response_text = self.receive_message(
+                connection,
+                deadline=time.monotonic() + min(expires_in, 30),
+                max_message_bytes=2048,
+            )
+            if response_text is None:
+                logger.warning('Pairing response timed out')
+                return False
+            try:
+                response = json.loads(response_text)
+            except (TypeError, ValueError):
+                self._close_with_code(connection, 1008)
+                logger.warning('Pairing response was malformed')
+                return False
+            if (
+                not isinstance(response, dict)
+                or response.get('version') != AUTH_PROTOCOL_VERSION
+            ):
+                self._close_with_code(connection, 1008)
+                logger.warning('Pairing response was invalid')
+                return False
+            if response.get('type') != 'pair_request':
+                result = 'invalid'
+            else:
+                result = self._pair_response(response)
+        elif response.get('type') == 'pair_request':
             result = self._pair_response(response)
         elif response.get('type') == 'device_auth':
             result = self._authenticate_device(response, server_nonce)
         else:
             result = 'invalid'
         if result != 'ok':
-            self._send_frame(connection, 0x1, json.dumps({
-                'type': 'auth_error',
-                'version': AUTH_PROTOCOL_VERSION,
-                'code': result,
-            }, separators=(',', ':')).encode('utf-8'))
-            self._close_with_code(connection, 1008)
-            logger.warning('Client authentication failed: %s', result)
+            self._send_auth_error(connection, result)
             return False
+
+        if response.get('type') == 'pair_request':
+            self._pairing_notice_active = False
 
         confirmation = json.dumps({
             'type': 'auth_ok',
@@ -361,6 +407,20 @@ class Socket(Thread):
                 self._connection_devices[connection] = response.get('device_id')
         self._send_frame(connection, 0x1, confirmation.encode('utf-8'))
         return True
+
+    def _send_auth_error(self, connection, code, retry_after=None):
+        error = {
+            'type': 'auth_error',
+            'version': AUTH_PROTOCOL_VERSION,
+            'code': code,
+        }
+        if retry_after is not None:
+            error['retry_after'] = retry_after
+        self._send_frame(connection, 0x1, json.dumps(
+            error, separators=(',', ':')
+        ).encode('utf-8'))
+        self._close_with_code(connection, 1008)
+        logger.warning('Client authentication failed: %s', code)
 
     @staticmethod
     def _valid_nonce(value):
