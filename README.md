@@ -6,8 +6,9 @@ directly to this script over the existing WebSocket integration.
 
 ## Local pairing and trust model
 
-Each Live launch generates a cryptographically random four-digit code. Live's message bar repeats
-the code for 30 seconds. Enter it in the frontend on the same computer. It is one-use, expires
+An unpaired frontend connection requests a cryptographically random four-digit code. Live does
+not display a code on launch; its message bar repeats the requested code for 30 seconds.
+Enter it in the frontend on the same computer. It is one-use, expires
 after 30 seconds, and is disabled after five failed attempts.
 
 The browser creates an ECDSA P-256 key pair. The private
@@ -16,12 +17,12 @@ the device ID and public JWK in `~/.mantra/remembered-devices.json`. Subsequent 
 fresh server nonce and do not send the pairing code.
 
 The pairing code is single-use, so only one new device can be paired during each 30-second code
-window. Restarting the control surface generates a new code. Remembered devices reconnect without
+window. Reconnect from the frontend to request a fresh code. Remembered devices reconnect without
 that code. The current protocol intentionally permits one active client connection; connecting a
 new authenticated device replaces the previous active session.
 
 No application callback can run until pairing or device authentication succeeds. Closing Live
-closes active and pending connections, expires the launch code, and discards in-memory
+closes active and pending connections, expires the pairing code, and discards in-memory
 authentication state. Remembered public credentials remain on the host so a later Live launch can
 recognize the device; they can be revoked by removing the corresponding entry/file.
 
