@@ -158,6 +158,62 @@ def test_device_index_out_of_range_is_an_error(song, run, named_track):
     assert [d.name for d in keys.devices] == ['EQ Eight']
 
 
+def test_move_device_right_uses_insertion_point_after_next_device(song, ok, named_track):
+    keys = named_track('Keys')
+    keys.insert_device('EQ Eight')
+    keys.insert_device('Operator')
+    keys.insert_device('Reverb')
+    ok('structure', 'move_device', target={'track_name': 'Keys'}, device_index=0, direction='right')
+    # Live inserts before the device at target_position, so moving EQ Eight right past Operator targets slot 2.
+    assert calls('move_device')[0].args[2] == 2
+
+
+def test_move_device_left_to_absolute_index(song, ok, named_track):
+    keys = named_track('Keys')
+    keys.insert_device('EQ Eight')
+    keys.insert_device('Operator')
+    keys.insert_device('Reverb')
+    ok('structure', 'move_device', target={'track_name': 'Keys'}, device_name='Reverb', to_index=0)
+    assert calls('move_device')[0].args[2] == 0
+
+
+def test_move_device_past_the_end_is_an_error(song, run, named_track):
+    keys = named_track('Keys')
+    keys.insert_device('EQ Eight')
+    result = run('structure', 'move_device', target={'track_name': 'Keys'}, device_index=0, direction='left')
+    assert result['status'] == 'error' and not calls('move_device')
+
+
+def test_create_clip_in_empty_slot_on_midi_track(song, ok):
+    song.create_scene(-1)
+    track = song.create_midi_track()
+    track.name = 'Keys'
+    ok('structure', 'create_clip', target={'track_name': 'Keys'}, slot=1, length_beats=4, name='Chords')
+    assert track.clip_slots[0].has_clip and track.clip_slots[0].clip.name == 'Chords'
+    assert calls('create_clip')[0].args == (4,)
+
+
+def test_create_clip_refuses_audio_track(song, run, named_track):
+    named_track('Drums')
+    result = run('structure', 'create_clip', target={'track_name': 'Drums'}, slot=1, length_beats=4)
+    assert result['status'] == 'error' and not calls('create_clip')
+
+
+def test_create_clip_refuses_filled_slot(song, run, named_track):
+    song.create_scene(-1)
+    track = song.create_midi_track()
+    track.clip_slots[0].create_clip(4)
+    result = run('structure', 'create_clip', target={'track_name': track.name}, slot=1, length_beats=4)
+    assert result['status'] == 'error'
+
+
+def test_create_scene_after_selected_scene(song, ok):
+    song.create_scene(-1)
+    song.view.selected_scene = song.scenes[0]
+    ok('structure', 'create_scene', target={}, name='Break')
+    assert [s.name for s in song.scenes][1] == 'Break'
+
+
 # ------------------------------------------------------------------ target resolution
 
 def test_target_by_one_based_index(song, ok, named_track):
