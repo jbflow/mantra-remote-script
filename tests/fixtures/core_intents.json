@@ -1,0 +1,127 @@
+{
+  "context": {
+    "tracks": [
+      {
+        "name": "Bass",
+        "devices": []
+      },
+      {
+        "name": "Lead",
+        "devices": []
+      }
+    ],
+    "selected_track": "Bass"
+  },
+  "cases": [
+    {
+      "utterance": "set tempo to 120",
+      "envelope": {
+        "domain": "transport",
+        "intent": {
+          "action": "set_tempo",
+          "bpm": 120
+        }
+      }
+    },
+    {
+      "utterance": "tempo 128",
+      "envelope": {
+        "domain": "transport",
+        "intent": {
+          "action": "set_tempo",
+          "bpm": 128
+        }
+      }
+    },
+    {
+      "utterance": "play",
+      "envelope": {
+        "domain": "transport",
+        "intent": {
+          "action": "play"
+        }
+      }
+    },
+    {
+      "utterance": "stop",
+      "envelope": {
+        "domain": "transport",
+        "intent": {
+          "action": "stop"
+        }
+      }
+    },
+    {
+      "utterance": "mute bass",
+      "envelope": {
+        "domain": "structure",
+        "intent": {
+          "action": "mute",
+          "target": {
+            "track_name": "Bass"
+          }
+        }
+      }
+    },
+    {
+      "utterance": "unmute bass",
+      "envelope": {
+        "domain": "structure",
+        "intent": {
+          "action": "unmute",
+          "target": {
+            "track_name": "Bass"
+          }
+        }
+      }
+    },
+    {
+      "utterance": "mute it",
+      "envelope": {
+        "domain": "structure",
+        "intent": {
+          "action": "mute",
+          "target": {
+            "track_name": "Bass"
+          }
+        }
+      }
+    },
+    {
+      "utterance": "select lead",
+      "envelope": {
+        "domain": "structure",
+        "intent": {
+          "action": "select_track",
+          "target": {
+            "track_name": "Lead"
+          }
+        }
+      }
+    },
+    {
+      "utterance": "arm lead",
+      "envelope": {
+        "domain": "structure",
+        "intent": {
+          "action": "arm_track",
+          "target": {
+            "track_name": "Lead"
+          }
+        }
+      }
+    },
+    {
+      "utterance": "disarm lead",
+      "envelope": {
+        "domain": "structure",
+        "intent": {
+          "action": "disarm_track",
+          "target": {
+            "track_name": "Lead"
+          }
+        }
+      }
+    }
+  ]
+}
