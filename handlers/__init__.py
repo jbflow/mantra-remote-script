@@ -5,6 +5,7 @@ except (ImportError, ValueError):
     logger = logging.getLogger("mantra")
 
 from .common import ActionError
+from .mixer import MixerHandler
 from .parameters import ParametersHandler
 from .music import MusicHandler
 from .performance import PerformanceHandler
@@ -16,6 +17,7 @@ REGISTRY = {
     'structure': StructureHandler(),
     'performance': PerformanceHandler(),
     'parameters': ParametersHandler(),
+    'mixer': MixerHandler(),
     'music': MusicHandler(),
 }
 

@@ -111,6 +111,7 @@ def test_registry_lists_every_supported_action():
             'duplicate_scene', 'create_scene', 'move_device']),
         'performance': ['trigger_clip', 'trigger_scene'],
         'parameters': ['decrease', 'increase', 'set'],
+        'mixer': ['decrease', 'increase', 'set'],
         'music': ['add_notes', 'edit_notes', 'quantize', 'remove_notes', 'transpose'],
     }
 
