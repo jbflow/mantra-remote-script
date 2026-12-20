@@ -1,6 +1,18 @@
+import re
+
 from .common import ActionError, Domain, find_track, number, pick
 
 CONTROLS = ('volume', 'pan', 'send')
+_LIVE_SEND_NAME = re.compile(r'^([a-z])\s*[- ]\s*(.+)$')
+
+
+def _send_matches(name, wanted):
+    """Live names a send after its return track ('A-Reverb'), so the letter or the return name both match."""
+    name = name.strip().lower()
+    if name == wanted:
+        return True
+    found = _LIVE_SEND_NAME.match(name)
+    return found is not None and wanted in (found.group(1), found.group(2).strip())
 
 
 def _mixer(song, target):
@@ -18,6 +30,13 @@ def _control(payload, mixer):
     if control == 'pan':
         return mixer.panning
     sends = list(mixer.sends)
+    if 'send_index' not in payload and 'send_name' in payload:
+        wanted = str(payload['send_name']).strip().lower()
+        for send in sends:
+            if _send_matches(send.name, wanted):
+                return send
+        available = ', '.join(repr(send.name) for send in sends) or 'none'
+        raise ActionError('send not found: %s (Live reports: %s)' % (payload['send_name'], available))
     return pick(sends, payload, 'send_index', 'send_name', 'send')
 
 

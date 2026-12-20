@@ -74,6 +74,24 @@ def test_send_out_of_range_is_an_error(with_sends, run):
     assert result['status'] == 'error'
 
 
+def test_send_name_matches_live_return_track_names(pad, ok):
+    param = Live.DeviceParameter.DeviceParameter(
+        name='A-Reverb', original_name='A-Reverb', min=0.0, max=1.0, value=0.0,
+        default_value=0.0, is_quantized=False, is_enabled=True)
+    param.display_value = 0.0
+    pad.mixer_device._update('sends', Live.Device.ATimeableValueVector([param]))
+    ok('mixer', 'set', target=target(), control='send', send_name='A', display_value=-6)
+    assert param.display_value == -6.0
+    ok('mixer', 'set', target=target(), control='send', send_name='reverb', display_value=-3)
+    assert param.display_value == -3.0
+
+
+def test_unknown_send_name_lists_what_live_reports(with_sends, run):
+    result = run('mixer', 'set', target=target(), control='send', send_name='Z', display_value=0)
+    assert result['status'] == 'error'
+    assert "'A', 'B'" in result['details']['message']
+
+
 def test_unknown_control_is_an_error(pad, run):
     result = run('mixer', 'set', target=target(), control='crossfade', display_value=0)
     assert result['status'] == 'error'
