@@ -107,10 +107,11 @@ def test_registry_lists_every_supported_action():
             'create_track', 'rename_track', 'duplicate_track', 'remove_track', 'select_track', 'arm_track',
             'disarm_track', 'mute', 'unmute', 'solo', 'unsolo', 'load_device',
             'select_device', 'rename_device', 'delete_device', 'select_clip', 'rename_clip',
-            'delete_clip', 'duplicate_clip', 'select_scene', 'rename_scene', 'delete_scene',
-            'duplicate_scene']),
+            'delete_clip', 'duplicate_clip', 'create_clip', 'select_scene', 'rename_scene', 'delete_scene',
+            'duplicate_scene', 'create_scene', 'move_device']),
         'performance': ['trigger_clip', 'trigger_scene'],
         'parameters': ['decrease', 'increase', 'set'],
+        'mixer': ['decrease', 'increase', 'set'],
         'music': ['add_notes', 'edit_notes', 'quantize', 'remove_notes', 'transpose'],
     }
 

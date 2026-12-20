@@ -1,5 +1,5 @@
 from .common import (ActionError, Domain, find_browser_item, find_device, find_track, focus_track,
-                     find_clip_slot, find_scene, locate_track, text)
+                     find_clip_slot, find_scene, locate_track, number, text)
 
 # Roles that have no Live track to create.
 UNCREATABLE_ROLES = ('master', 'group')
@@ -16,8 +16,8 @@ class StructureHandler(Domain):
     actions = ('create_track', 'rename_track', 'duplicate_track', 'remove_track', 'select_track',
                'arm_track', 'disarm_track', 'mute', 'unmute', 'solo', 'unsolo', 'load_device',
                'select_device', 'rename_device', 'delete_device', 'select_clip', 'rename_clip',
-               'delete_clip', 'duplicate_clip', 'select_scene', 'rename_scene', 'delete_scene',
-               'duplicate_scene')
+               'delete_clip', 'duplicate_clip', 'create_clip', 'select_scene', 'rename_scene',
+               'delete_scene', 'duplicate_scene', 'create_scene', 'move_device')
 
     def create_track(self, payload, target, song, application):
         kind = payload.get('type') or 'audio'
@@ -132,6 +132,46 @@ class StructureHandler(Domain):
         if payload.get('name') is not None:
             destination.clip.name = text(payload, 'name')
 
+    def create_clip(self, payload, target, song, application):
+        track = find_track(song, target)
+        if not track.has_midi_input:
+            raise ActionError('clips can only be created on MIDI tracks: %s' % track.name)
+        slot = self._empty_clip_slot(track, payload)
+        length = number(payload, 'length_beats', low=0.0001)
+        slot.create_clip(length)
+        if payload.get('name') is not None:
+            slot.clip.name = text(payload, 'name')
+        return {'clip_name': slot.clip.name}
+
+    def create_scene(self, payload, target, song, application):
+        selected = song.view.selected_scene
+        index = list(song.scenes).index(selected) + 1 if selected is not None else len(song.scenes)
+        song.create_scene(index)
+        scene = song.scenes[index]
+        if payload.get('name') is not None:
+            scene.name = text(payload, 'name')
+        return {'scene_name': scene.name}
+
+    def move_device(self, payload, target, song, application):
+        track, device = _device(song, target, payload)
+        devices = list(track.devices)
+        current = devices.index(device)
+        if 'to_index' in payload:
+            position = int(number(payload, 'to_index', low=0, high=len(devices) - 1))
+        else:
+            direction = payload.get('direction')
+            if direction not in ('left', 'right'):
+                raise ActionError('move_device needs to_index or direction left/right')
+            position = current - 1 if direction == 'left' else current + 1
+            if not 0 <= position < len(devices):
+                raise ActionError('device cannot move %s from position %d' % (direction, current))
+        if position == current:
+            return {'index': current}
+        # Live's move_device places the device before the device currently at target_position,
+        # so moving towards the end needs one extra slot.
+        song.move_device(device, track, position + 1 if position > current else position)
+        return {'index': list(track.devices).index(device)}
+
     def select_scene(self, payload, target, song, application):
         song.view.selected_scene = self._scene(song, target)
 
@@ -158,6 +198,20 @@ class StructureHandler(Domain):
                 raise ActionError('no scene selected')
             return selected
         return find_scene(song, name)
+
+    @staticmethod
+    def _empty_clip_slot(track, payload):
+        """Creating a clip needs an empty slot, which name lookup cannot find, so the slot is given by its 1-based number."""
+        slot_number = payload.get('slot')
+        if isinstance(slot_number, bool) or not isinstance(slot_number, int) or slot_number < 1:
+            raise ActionError('create_clip needs slot set to a 1-based slot number')
+        slots = list(track.clip_slots)
+        if slot_number > len(slots):
+            raise ActionError('clip slot not found: %s' % slot_number)
+        slot = slots[slot_number - 1]
+        if slot.has_clip:
+            raise ActionError('clip slot is not empty')
+        return slot
 
     @staticmethod
     def _clip_slot(track, target):
