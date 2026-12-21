@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.3.0] - 2026-12-21
+
+### Added
+- `version.py` with `__version__` (script version) and `PROTOCOL_VERSION` (currently 2).
+- The `auth_challenge` message reports the script and protocol versions so clients can check compatibility before pairing.
+- Routing and cue point handlers (Sprint 3).
+
+### Fixed
+- The MIP examples contract test is skipped when the examples folder is not beside the repository, instead of failing.
+
+## [0.2.0] - 2026-12-20
+
+### Added
+- Mixer domain with increase, decrease and set for volume, pan and sends.
+- `create_scene`, `create_clip` and `move_device` structure handlers.
+- Core intents are sent over the Remote Script socket and replayed against LiveAPI-mock for the Phase C gate.
+
+### Changed
+- Demand-driven device pairing is preserved independently of intents.
+- Mixer sends match by letter or return track name.
+
+### Removed
+- Dead code from the `feat/ws` work.
+
+## [0.1.0] - 2026-12-13
+
+### Added
+- JSON protocol over a WebSocket server, replacing the TLKBCK base.
+- Secure localhost connections with device pairing.
+- WebSocket hardening: exact origins, localhost bind, frame and handshake limits.
+- Transport, structure and performance MIP handlers, plus device and performance MIP execution tests.
+- Ableton session state reporting and session catalogue synchronisation.
+- Execution of selected clips, scenes and MIDI notes.
+- GitHub Actions CI with the generated Live mock.
+
+### Removed
+- SysEx and MakeConfig.
