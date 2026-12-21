@@ -309,6 +309,10 @@ def client(script_port):
 
 # ------------------------------------------------------------------ tests
 
+@pytest.mark.skipif(
+    not EXAMPLES.is_dir(),
+    reason='MIP examples not found; check out musical-intent-protocol beside this repo or set MIP_EXAMPLES',
+)
 def test_every_contract_example_has_a_setup_and_a_check():
     assert set(_example_names()) == set(CONTRACT)
 
