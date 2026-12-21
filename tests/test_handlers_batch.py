@@ -102,7 +102,8 @@ def test_registry_lists_every_supported_action():
     assert {domain: sorted(handler.actions) for domain, handler in REGISTRY.items()} == {
         'transport': sorted([
             'play', 'stop', 'record', 'toggle_record', 'locate', 'set_tempo', 'set_time_signature',
-            'metronome_on', 'metronome_off', 'loop_on', 'loop_off', 'set_loop', 'undo', 'redo']),
+            'metronome_on', 'metronome_off', 'loop_on', 'loop_off', 'set_loop', 'undo', 'redo',
+            'create_cue', 'rename_cue', 'delete_cue']),
         'structure': sorted([
             'create_track', 'rename_track', 'duplicate_track', 'remove_track', 'select_track', 'arm_track',
             'disarm_track', 'mute', 'unmute', 'solo', 'unsolo', 'load_device',
@@ -111,7 +112,7 @@ def test_registry_lists_every_supported_action():
             'duplicate_scene', 'create_scene', 'move_device']),
         'performance': ['trigger_clip', 'trigger_scene'],
         'parameters': ['decrease', 'increase', 'set'],
-        'mixer': ['decrease', 'increase', 'set'],
+        'mixer': ['decrease', 'increase', 'set', 'set_routing'],
         'music': ['add_notes', 'edit_notes', 'quantize', 'remove_notes', 'transpose'],
     }
 

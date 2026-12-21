@@ -110,3 +110,101 @@ def test_undo_with_nothing_to_undo_is_a_no_op(song, ok):
     result = ok('transport', 'undo')
     assert result == {'id': 'e1', 'status': 'ok'}
     assert song.tempo == 120.0
+
+
+@pytest.fixture
+def cues(song, monkeypatch):
+    """Two cue points, with set_or_delete_cue, is_cue_point_selected and jump behaving as Live documents them."""
+    from Live import _runtime
+
+    def at_playhead(s):
+        return [cue for cue in s.cue_points if cue.time == s.current_song_time]
+
+    def set_or_delete_cue(s):
+        here = at_playhead(s)
+        if here:
+            s._update('cue_points', [cue for cue in s.cue_points if cue not in here])
+        else:
+            s._update('cue_points', list(s.cue_points) + [Live.Song.CuePoint(name='', time=s.current_song_time)])
+
+    def jump(cue):
+        song.current_song_time = cue.time
+
+    monkeypatch.setitem(_runtime.BEHAVIORS, 'Song.Song.is_cue_point_selected', lambda s: bool(at_playhead(s)))
+    monkeypatch.setitem(_runtime.BEHAVIORS, 'Song.Song.set_or_delete_cue', set_or_delete_cue)
+    monkeypatch.setitem(_runtime.BEHAVIORS, 'Song.CuePoint.jump', jump)
+    song._update('cue_points', [Live.Song.CuePoint(name='Intro', time=0.0),
+                                Live.Song.CuePoint(name='Chorus', time=16.0)])
+    return song
+
+
+def cue_names(song):
+    return [cue.name for cue in song.cue_points]
+
+
+def test_locate_jumps_to_a_cue_by_name(cues, ok):
+    result = ok('transport', 'locate', cue_name='chorus')
+    assert cues.current_song_time == 16.0
+    assert result['details'] == {'cue': 'Chorus'}
+
+
+def test_locate_unknown_cue_lists_what_live_reports(cues, run):
+    result = run('transport', 'locate', cue_name='Bridge')
+    assert result['status'] == 'error'
+    assert "'Intro', 'Chorus'" in result['details']['message']
+
+
+def test_locate_duplicate_cue_names_is_an_error(cues, run):
+    cues._update('cue_points', list(cues.cue_points) + [Live.Song.CuePoint(name='chorus', time=32.0)])
+    result = run('transport', 'locate', cue_name='Chorus')
+    assert result['status'] == 'error'
+    assert 'more than one' in result['details']['message']
+
+
+def test_create_cue_at_a_bar_with_a_name_keeps_the_playhead(cues, ok):
+    cues.current_song_time = 4.0
+    result = ok('transport', 'create_cue', name='Verse', bars=3)
+    assert result['details'] == {'cue': 'Verse', 'time': 8.0}
+    assert cue_names(cues) == ['Intro', 'Chorus', 'Verse']
+    assert cues.current_song_time == 4.0
+
+
+def test_create_cue_at_the_playhead(cues, ok):
+    cues.current_song_time = 24.0
+    ok('transport', 'create_cue')
+    assert [cue.time for cue in cues.cue_points] == [0.0, 16.0, 24.0]
+
+
+def test_create_cue_where_one_exists_does_not_delete_it(cues, run):
+    result = run('transport', 'create_cue', name='Again', bars=5)
+    assert result['status'] == 'error'
+    assert cue_names(cues) == ['Intro', 'Chorus']
+
+
+def test_create_cue_at_a_bar_while_playing_is_refused(cues, run):
+    cues.start_playing()
+    assert run('transport', 'create_cue', bars=3)['status'] == 'error'
+    assert cue_names(cues) == ['Intro', 'Chorus']
+
+
+def test_rename_cue(cues, ok):
+    result = ok('transport', 'rename_cue', cue_name='chorus', new_name='Hook')
+    assert cue_names(cues) == ['Intro', 'Hook']
+    assert result['details'] == {'cue': 'Hook', 'previous': 'Chorus'}
+
+
+def test_rename_cue_to_an_existing_name_is_refused(cues, run):
+    assert run('transport', 'rename_cue', cue_name='Chorus', new_name='intro')['status'] == 'error'
+    assert cue_names(cues) == ['Intro', 'Chorus']
+
+
+def test_delete_cue_keeps_the_playhead(cues, ok):
+    cues.current_song_time = 4.0
+    ok('transport', 'delete_cue', cue_name='Chorus')
+    assert cue_names(cues) == ['Intro']
+    assert cues.current_song_time == 4.0
+
+
+def test_delete_unknown_cue_is_an_error(cues, run):
+    assert run('transport', 'delete_cue', cue_name='Outro')['status'] == 'error'
+    assert cue_names(cues) == ['Intro', 'Chorus']
