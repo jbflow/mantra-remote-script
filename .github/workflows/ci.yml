@@ -37,6 +37,12 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install --no-cache-dir -r requirements-test.txt
 
+      - name: Build Remote Script package
+        run: |
+          zip_path="$(python scripts/package_remote_script.py --out-dir dist | sed -n '1p')"
+          (cd dist && sha256sum -c "$(basename "$zip_path").sha256")
+          echo "MANTRA_PACKAGE_ZIP=${GITHUB_WORKSPACE}/${zip_path}" >> "$GITHUB_ENV"
+
       - name: Run Remote Script tests with LiveAPI-mock
         env:
           PYTHONPATH: ${{ github.workspace }}/LiveAPI-mock

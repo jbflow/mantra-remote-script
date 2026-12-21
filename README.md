@@ -49,6 +49,11 @@ make test-remote-script
 CI pins its LiveAPI-mock checkout to a specific commit. Update that reference when intentionally
 adopting a new mock revision. Passing the suite validates behavior against the mock only.
 
+## Packaging
+
+Run `python scripts/package_remote_script.py` to build `dist/mantra-remote-script-<version>.zip`, whose
+single top-level folder is `Mantra/`. A matching `.sha256` file is written beside it.
+
 ## Ableton Live integration
 
 Install this script in Live's User Library and enable it as a control surface. The script binds to

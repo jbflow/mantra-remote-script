@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version and check for an existing tag
+        id: version
+        run: |
+          version="$(python3 scripts/package_remote_script.py --print-version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/v${version}" > /dev/null
+          status=$?
+          set -e
+          case "$status" in
+            0) echo "exists=true" >> "$GITHUB_OUTPUT"; echo "Tag v${version} already exists; no release." ;;
+            2) echo "exists=false" >> "$GITHUB_OUTPUT"; echo "Tag v${version} is absent; releasing." ;;
+            *) echo "git ls-remote failed with status ${status}"; exit "$status" ;;
+          esac
+
+      - name: Build package
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          python3 scripts/package_remote_script.py --out-dir dist
+          (cd dist && sha256sum -c ./*.sha256)
+
+      - name: Extract release notes from CHANGELOG
+        if: steps.version.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python3 scripts/release_notes.py "$VERSION" > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Create tag
+        if: steps.version.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v${VERSION}" -m "Mantra Remote Script v${VERSION}" "$GITHUB_SHA"
+          git push origin "refs/tags/v${VERSION}"
+
+      - name: Create GitHub Release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v${VERSION}" dist/*.zip dist/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Mantra Remote Script v${VERSION}" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"
