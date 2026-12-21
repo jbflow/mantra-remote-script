@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - `scripts/package_remote_script.py` builds the `Mantra/` release zip and its `.sha256` file.
-- Release workflow: a push to `main` with a new `version.py` version creates the `v<version>` tag and a GitHub Release, using the matching CHANGELOG section as notes.
+- Release workflow: a push to `dev` (alpha; moves to `main` at 1.0.0) with a new `version.py` version creates the `v<version>` tag and a GitHub Release, using the matching CHANGELOG section as notes.
 - Install smoke test: the packaged zip is unpacked and imported with LiveAPI-mock in CI.
 
 ## [0.4.0] - 2026-12-21
@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Pairing codes are six digits (was four), valid for five minutes (was 30 seconds), and allow five failed attempts per code.
 - After the attempt limit the code is cleared and stays locked until its window ends.
 - The host waits for the pairing response for the full code lifetime, not a 30-second cap.
+- The pairing code is shown in Ableton Live's status bar every 3 seconds until it expires (was every second).
 
 ## [0.3.0] - 2026-12-21
 

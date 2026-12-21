@@ -180,6 +180,8 @@ def test_pairing_notice_repeats_until_code_expires():
     now[0] = 0.5
     assert not server.refresh_pairing_notification()
     now[0] = 1.0
+    assert not server.refresh_pairing_notification()
+    now[0] = 3.0
     assert server.refresh_pairing_notification()
     now[0] = 299.0
     assert server.refresh_pairing_notification()
