@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Pairing codes are six digits (was four), valid for five minutes (was 30 seconds), and allow five failed attempts per code.
 - After the attempt limit the code is cleared and stays locked until its window ends.
 - The host waits for the pairing response for the full code lifetime, not a 30-second cap.
+- The pairing code is shown in Ableton Live's status bar every 3 seconds until it expires (was every second).
 
 ## [0.3.0] - 2026-12-21
 
