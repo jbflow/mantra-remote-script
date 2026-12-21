@@ -44,6 +44,11 @@ def runtime_files(root=REPO_ROOT):
     return sorted(files)
 
 
+def normalize_line_endings(data):
+    # Checkouts on Windows or with core.autocrlf can carry CRLF; the release must not depend on that.
+    return data.replace(b"\r\n", b"\n")
+
+
 def sha256_of(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -62,7 +67,7 @@ def build_package(out_dir, root=REPO_ROOT):
             info = zipfile.ZipInfo(f"{PACKAGE_FOLDER}/{rel.as_posix()}", date_time=FIXED_TIMESTAMP)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            archive.writestr(info, (root / rel).read_bytes())
+            archive.writestr(info, normalize_line_endings((root / rel).read_bytes()))
     sha_path = zip_path.with_name(zip_path.name + ".sha256")
     sha_path.write_text(f"{sha256_of(zip_path)}  {zip_path.name}\n", encoding="utf-8")
     return zip_path, sha_path

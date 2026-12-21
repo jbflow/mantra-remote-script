@@ -45,6 +45,24 @@ def test_archive_contains_only_runtime_files(package_zip):
     assert hashlib.sha256(package_zip.read_bytes()).hexdigest() == expected_digest
 
 
+def test_package_bytes_do_not_depend_on_working_copy_line_endings(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("package_remote_script", PACKAGE_SCRIPT)
+    packager = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packager)
+
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    (source_root / "version.py").write_bytes(b"__version__ = '0.0.0'\n")
+    (source_root / "Mantra.py").write_bytes(b"x = 1\r\ny = 2\r\n")
+
+    zip_path, _ = packager.build_package(tmp_path / "dist", root=source_root)
+
+    with zipfile.ZipFile(zip_path) as archive:
+        assert archive.read("Mantra/Mantra.py") == b"x = 1\ny = 2\n"
+
+
 def test_unpacked_package_imports_with_liveapi_mock(package_zip, tmp_path):
     install_root = tmp_path / "install"
     with zipfile.ZipFile(package_zip) as archive:
