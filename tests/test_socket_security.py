@@ -14,6 +14,7 @@ pytest.importorskip("Live")
 
 import Socket as script_socket  # noqa: E402
 import Security as security  # noqa: E402
+import version as script_version  # noqa: E402
 
 PAIRING_CODE = '0427'
 ORIGIN = 'https://mantra.taoflowaudio.com'
@@ -564,6 +565,19 @@ def test_unauthenticated_client_cannot_invoke_application_callback(monkeypatch):
         recv_server_frame(client)
         time.sleep(0.05)
         assert invoked == []
+    finally:
+        client.close()
+        server.disconnect()
+
+
+def test_auth_challenge_reports_script_and_protocol_versions(monkeypatch):
+    server, port = listen(monkeypatch)
+    client, initial = open_handshake(port)
+    try:
+        unused_opcode, payload = recv_server_frame(client, initial)
+        challenge = json.loads(payload.decode())
+        assert challenge['script_version'] == script_version.__version__
+        assert challenge['protocol_version'] == script_version.PROTOCOL_VERSION
     finally:
         client.close()
         server.disconnect()

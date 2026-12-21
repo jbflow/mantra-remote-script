@@ -25,6 +25,11 @@ except ImportError:
     end_port = 39038
 
 try:
+    from .version import __version__ as SCRIPT_VERSION, PROTOCOL_VERSION
+except ImportError:
+    from version import __version__ as SCRIPT_VERSION, PROTOCOL_VERSION
+
+try:
     from .Security import (
         DeviceStore,
         PairingManager,
@@ -49,7 +54,7 @@ IDLE_TIMEOUT_SECONDS = 300
 SEND_TIMEOUT_SECONDS = 5
 MAX_CONNECTION_THREADS = 4
 OUTGOING_QUEUE_SIZE = 32
-AUTH_PROTOCOL_VERSION = 2
+AUTH_PROTOCOL_VERSION = PROTOCOL_VERSION
 PAIRING_NOTICE_INTERVAL_SECONDS = 1
 ALLOWED_WEB_ORIGINS = (
     'https://mantra.taoflowaudio.com',
@@ -318,6 +323,8 @@ class Socket(Thread):
         challenge = json.dumps({
             'type': 'auth_challenge',
             'version': AUTH_PROTOCOL_VERSION,
+            'script_version': SCRIPT_VERSION,
+            'protocol_version': PROTOCOL_VERSION,
             'nonce': server_nonce,
             'pairing_available': self._pairing.available(),
         }, separators=(',', ':'))
