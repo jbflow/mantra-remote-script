@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - The MIP examples contract test is skipped when the examples folder is not beside the repository, instead of failing.
 
-## [0.2.0] - 2026-12-20
+## [0.2.0-alpha.1] - 2026-12-20
 
 ### Added
 - Mixer domain with increase, decrease and set for volume, pan and sends.
@@ -30,7 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Removed
 - Dead code from the `feat/ws` work.
 
-## [0.1.0] - 2026-12-13
+## [0.1.0-alpha.1] - 2026-12-13
 
 ### Added
 - JSON protocol over a WebSocket server, replacing the TLKBCK base.
