@@ -21,7 +21,8 @@ except ImportError:
 DEFAULT_DEVICE_STORE_PATH = os.path.join(
     os.path.expanduser("~"), ".mantra", "remembered-devices.json"
 )
-PAIRING_LIFETIME_SECONDS = 30
+PAIRING_CODE_DIGITS = 6
+PAIRING_LIFETIME_SECONDS = 300
 MAX_PAIRING_ATTEMPTS = 5
 MAX_DEVICE_ID_LENGTH = 128
 DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
@@ -35,7 +36,7 @@ P256_N = int("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551",
 
 
 def create_pairing_code():
-    return "%04d" % secrets.randbelow(10000)
+    return "%0*d" % (PAIRING_CODE_DIGITS, secrets.randbelow(10 ** PAIRING_CODE_DIGITS))
 
 
 def _decode_base64url(value):
@@ -213,13 +214,18 @@ class DeviceStore:
 
 
 class PairingManager:
-    """One-use, time- and attempt-bounded pairing for one Live process."""
+    """One-use, time- and attempt-bounded pairing for one Live process.
+
+    After MAX_PAIRING_ATTEMPTS failures the code is cleared and the window stays
+    locked until it expires, so a reconnect cannot obtain a fresh code early.
+    """
 
     def __init__(self, code=None, clock=None):
         if code is not None and (
-            not isinstance(code, str) or not re.fullmatch(r"\d{4}", code)
+            not isinstance(code, str)
+            or not re.fullmatch(r"\d{%d}" % PAIRING_CODE_DIGITS, code)
         ):
-            raise ValueError("pairing code must contain exactly four digits")
+            raise ValueError("pairing code must contain exactly %d digits" % PAIRING_CODE_DIGITS)
         self.code = code
         self._clock = clock or time.monotonic
         self._expires_at = (
@@ -227,6 +233,7 @@ class PairingManager:
         )
         self._attempts = 0
         self._consumed = False
+        self._locked = False
         self._lock = threading.Lock()
 
     @property
@@ -239,54 +246,56 @@ class PairingManager:
             return (
                 self.code is not None
                 and not self._consumed
+                and not self._locked
                 and self._expires_at is not None
-                and self._attempts < MAX_PAIRING_ATTEMPTS
                 and current < self._expires_at
             )
 
     def start(self):
-        """Start a pairing window, reusing only an active code."""
+        """Start a pairing window, reusing only an active, unlocked code."""
         current = self._clock()
         with self._lock:
             if (
-                self.code is not None
-                and not self._consumed
-                and self._attempts < MAX_PAIRING_ATTEMPTS
+                not self._consumed
                 and self._expires_at is not None
                 and current < self._expires_at
             ):
-                return self.code, max(0, self._expires_at - current)
-            if (
-                self.code is not None
-                and not self._consumed
-                and self._attempts >= MAX_PAIRING_ATTEMPTS
-                and self._expires_at is not None
-                and current < self._expires_at
-            ):
-                return None, max(0, self._expires_at - current)
+                remaining = max(0, self._expires_at - current)
+                if self._locked:
+                    return None, remaining
+                if self.code is not None:
+                    return self.code, remaining
             self.code = create_pairing_code()
             self._expires_at = current + PAIRING_LIFETIME_SECONDS
             self._attempts = 0
             self._consumed = False
+            self._locked = False
             return self.code, PAIRING_LIFETIME_SECONDS
 
     def consume(self, candidate):
         with self._lock:
             if self._consumed:
                 return "used"
-            if self.code is None or self._expires_at is None:
+            if self._expires_at is None:
                 return "unavailable"
             if self._clock() >= self._expires_at:
                 return "expired"
-            if self._attempts >= MAX_PAIRING_ATTEMPTS:
+            if self._locked:
                 return "locked"
+            if self.code is None:
+                return "unavailable"
             self._attempts += 1
             if not isinstance(candidate, str) or not hmac.compare_digest(candidate, self.code):
                 if self._attempts >= MAX_PAIRING_ATTEMPTS:
+                    self._lock_out()
                     return "locked"
                 return "invalid"
             self._consumed = True
             return "ok"
+
+    def _lock_out(self):
+        self._locked = True
+        self.code = None
 
     def invalidate(self):
         with self._lock:

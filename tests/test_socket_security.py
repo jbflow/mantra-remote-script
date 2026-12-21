@@ -16,7 +16,7 @@ import Socket as script_socket  # noqa: E402
 import Security as security  # noqa: E402
 import version as script_version  # noqa: E402
 
-PAIRING_CODE = '0427'
+PAIRING_CODE = '042713'
 ORIGIN = 'https://mantra.taoflowaudio.com'
 
 
@@ -181,11 +181,11 @@ def test_pairing_notice_repeats_until_code_expires():
     assert not server.refresh_pairing_notification()
     now[0] = 1.0
     assert server.refresh_pairing_notification()
-    now[0] = 29.0
+    now[0] = 299.0
     assert server.refresh_pairing_notification()
-    now[0] = 30.0
+    now[0] = 300.0
     assert not server.refresh_pairing_notification()
-    assert messages == ['Mantra pairing code: 0427'] * 3
+    assert messages == ['Mantra pairing code: 042713'] * 3
 
 
 def test_valid_websocket_handshake_and_accept_value():
@@ -278,7 +278,7 @@ def test_pairing_start_generates_and_displays_code_then_authenticates(tmp_path):
         'version': 2,
         'expires_in': security.PAIRING_LIFETIME_SECONDS,
     }
-    assert len(server.pairing_code) == 4
+    assert len(server.pairing_code) == 6
     assert server.refresh_pairing_notification() is True
     assert messages == ['Mantra pairing code: %s' % server.pairing_code]
 
@@ -352,7 +352,7 @@ def test_pairing_code_is_generated_on_demand_and_replaced_after_use(tmp_path):
     assert first.pairing_code == PAIRING_CODE
     assert first._pairing.consume(PAIRING_CODE) == 'ok'
     next_code, unused_expires_in = first._pairing.start()
-    assert len(next_code) == 4
+    assert len(next_code) == 6
     assert first._pairing.available()
 
 
@@ -360,16 +360,16 @@ def test_production_pairing_starts_only_when_requested():
     server = script_socket.Socket(None, lambda *_: None)
     assert server.pairing_code is None
     code, expires_in = server._pairing.start()
-    assert len(code) == 4
+    assert len(code) == 6
     assert expires_in == security.PAIRING_LIFETIME_SECONDS
 
 
 def test_expired_pairing_can_be_started_again():
     now = [0]
-    pairing = security.PairingManager('0427', lambda: now[0])
-    now[0] = 31
+    pairing = security.PairingManager('042713', lambda: now[0])
+    now[0] = security.PAIRING_LIFETIME_SECONDS + 1
     code, expires_in = pairing.start()
-    assert len(code) == 4
+    assert len(code) == 6
     assert expires_in == security.PAIRING_LIFETIME_SECONDS
 
 
@@ -429,7 +429,7 @@ def test_remembered_device_public_key_persists_and_authenticates(tmp_path):
         persisted = json.load(store)
     assert persisted['devices']['device-remembered-0001']['public_key'] == public_key
 
-    restarted = make_server(pairing_code='9999', device_store_path=path)
+    restarted = make_server(pairing_code='999999', device_store_path=path)
     connection, client = socket.socketpair()
     worker = threading.Thread(
         target=restarted._authenticate_connection, args=(connection,)
@@ -473,15 +473,27 @@ def test_device_signature_must_match_challenge(tmp_path):
 
 def test_pairing_expires_and_locks_after_five_attempts():
     now = [0]
-    pairing = security.PairingManager('0427', lambda: now[0])
-    assert [pairing.consume('9999') for unused in range(5)] == [
+    pairing = security.PairingManager('042713', lambda: now[0])
+    assert [pairing.consume('999999') for unused in range(5)] == [
         'invalid', 'invalid', 'invalid', 'invalid', 'locked'
     ]
-    assert pairing.consume('0427') == 'locked'
+    assert pairing.consume('042713') == 'locked'
 
-    expiring = security.PairingManager('0427', lambda: now[0])
-    now[0] = 31
-    assert expiring.consume('0427') == 'expired'
+    expiring = security.PairingManager('042713', lambda: now[0])
+    now[0] = security.PAIRING_LIFETIME_SECONDS + 1
+    assert expiring.consume('042713') == 'expired'
+
+
+def test_lockout_clears_code_until_window_expires():
+    now = [0]
+    pairing = security.PairingManager('042713', lambda: now[0])
+    for unused in range(5):
+        pairing.consume('999999')
+    assert pairing.code is None
+    assert pairing.start() == (None, security.PAIRING_LIFETIME_SECONDS)
+    now[0] = security.PAIRING_LIFETIME_SECONDS
+    code, unused_expires_in = pairing.start()
+    assert len(code) == 6
 
 
 def test_revoking_device_removes_credential_and_active_session(tmp_path):

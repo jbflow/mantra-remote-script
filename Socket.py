@@ -369,7 +369,7 @@ class Socket(Thread):
             }, separators=(',', ':')).encode('utf-8'))
             response_text = self.receive_message(
                 connection,
-                deadline=time.monotonic() + min(expires_in, 30),
+                deadline=time.monotonic() + expires_in,
                 max_message_bytes=2048,
             )
             if response_text is None:
