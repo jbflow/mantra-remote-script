@@ -170,6 +170,21 @@ def find_scene(song, scene_name):
     raise ActionError('scene not found: %s' % scene_name)
 
 
+# ---------------------------------------------------------------- cue points
+
+def find_cue(song, cue_name):
+    """The cue point with this name, ignoring case. Live allows duplicate cue names, so two matches is an error."""
+    cues = list(song.cue_points)
+    wanted = str(cue_name).strip().lower()
+    matches = [cue for cue in cues if cue.name.strip().lower() == wanted]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise ActionError('more than one cue named: %s' % cue_name)
+    available = ', '.join(repr(cue.name) for cue in cues) or 'none'
+    raise ActionError('cue not found: %s (Live reports: %s)' % (cue_name, available))
+
+
 def find_clip_slot(track, clip_name):
     """Slot holding the clip with this name (or the 1-based slot number)."""
     slots = [slot for slot in track.clip_slots if slot.has_clip]
