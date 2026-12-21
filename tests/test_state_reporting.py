@@ -26,7 +26,7 @@ from Protocol import Protocol  # noqa: E402
 from State import StatePublisher  # noqa: E402
 from handlers import execute_batch  # noqa: E402
 
-PAIRING_CODE = '0427'
+PAIRING_CODE = '042713'
 DEVICE_ID = 'device-state-report-001'
 DEVICE_PRIVATE = 7
 

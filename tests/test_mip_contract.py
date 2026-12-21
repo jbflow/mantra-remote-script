@@ -27,7 +27,7 @@ EXAMPLES = Path(
     )
 )
 DOMAINS = {'transport', 'structure', 'parameters', 'performance'}
-PAIRING_CODE = '0427'
+PAIRING_CODE = '042713'
 
 
 # ------------------------------------------------------------------ examples and their expectations
