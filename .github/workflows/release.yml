@@ -2,7 +2,8 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    # Alpha: releases come from dev until the 1.0.0 public release, then move back to main.
+    branches: [dev]
 
 permissions:
   contents: write
