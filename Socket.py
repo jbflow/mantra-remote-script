@@ -206,9 +206,9 @@ class Socket(Thread):
 
         for port in range(start_port, end_port + 1):
             try:
-                listener.bind(('127.0.0.1', port))
+                listener.bind(('0.0.0.0', port))
                 self.bound_port = port
-                logger.info('Server started on ws://127.0.0.1:%s', port)
+                logger.info('Server started on ws://%s:%s', lan_ip_address(), port)
                 break
             except socket.error as error:
                 logger.warning('Port %s is unavailable: %s', port, error)
