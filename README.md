@@ -7,10 +7,15 @@ directly to this script over the existing WebSocket integration.
 ## Local pairing and trust model
 
 An unpaired frontend connection requests a cryptographically random six-digit code. Live does
-not display a code on launch; its message bar repeats the requested code until it expires.
-Enter it in the frontend on the same computer. It is one-use, expires
-after five minutes, and is disabled after five failed attempts. Once disabled, the code is cleared
-and a new code cannot be requested until the five-minute window ends.
+not display a code on launch; once a code is requested, its message bar repeats it every three
+seconds until it expires. Enter it in the frontend's pairing popup on the same computer. Codes are
+one-use and expire after five minutes. Live has no approval step: a correct code pairs the device.
+
+Five failed attempts trigger a lockout, and the failure count carries across codes, so requesting a
+new code does not reset it. The first lockout lasts five minutes. Each consecutive lockout doubles
+the wait, up to one hour. During a lockout no code is issued. A successful pairing clears the
+failure count and the back-off. This state is held in memory, so restarting Live or reloading the
+script resets it.
 
 The browser creates an ECDSA P-256 key pair. The private
 key is generated as a non-extractable Web Crypto key and stored in IndexedDB; the host stores only
@@ -63,8 +68,8 @@ range automatically.
 
 ## Python and Ableton compatibility
 
-The supported floor is Live 12.3.6, whose Remote Script runtime is Python 3.11.3 and whose API
-stubs are used by `LiveAPI-mock`. The source deliberately avoids depending on a newer syntax level,
+The supported floor is Live 12.3+. LiveAPI-mock's API stubs are taken from Live 12.3.6; they are not
+proof of Live's behaviour. The source deliberately avoids depending on a newer syntax level,
 because Live owns and embeds the interpreter. Python 3.11 is the minimum for Mantra's standalone
 tools and mock, not the installer requirement for Live. Live 13 beta is not yet supported or assumed
 to use a specific future Python version.
