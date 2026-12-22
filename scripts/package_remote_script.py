@@ -8,11 +8,13 @@ sha256sum format sits beside the zip.
 Usage:
     python scripts/package_remote_script.py [--out-dir dist]
     python scripts/package_remote_script.py --print-version
+    python scripts/package_remote_script.py --check-channel {dev,main}
 """
 import argparse
 import ast
 import hashlib
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -22,6 +24,12 @@ PACKAGE_FOLDER = "Mantra"
 EXCLUDED_DIRS = {"tests", "scripts", "docs", "dist", "__pycache__"}
 # Fixed timestamp (the earliest zip allows) so the same source always produces the same bytes.
 FIXED_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
+CHANNELS = ("dev", "main")
+# SemVer 2.0.0 core and prerelease, without build metadata.
+SEMVER_PATTERN = re.compile(
+    r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
+)
 
 
 def read_version(root=REPO_ROOT):
@@ -32,6 +40,25 @@ def read_version(root=REPO_ROOT):
         ):
             return ast.literal_eval(node.value)
     raise SystemExit("__version__ not found in version.py")
+
+
+def release_is_prerelease(version, channel):
+    """Return True for a prerelease on the dev channel, False for a stable release on main.
+
+    Raises ValueError for a version that is not SemVer, an unknown channel, or a version that
+    does not match its channel: dev takes any prerelease, main takes only X.Y.Z.
+    """
+    if channel not in CHANNELS:
+        raise ValueError(f"unknown release channel {channel!r}; expected one of {', '.join(CHANNELS)}")
+    match = SEMVER_PATTERN.fullmatch(version)
+    if match is None:
+        raise ValueError(f"version {version!r} is not a SemVer string such as 0.5.0-beta or 0.5.0")
+    is_prerelease = match.group(4) is not None
+    if channel == "dev" and not is_prerelease:
+        raise ValueError(f"the dev branch publishes prereleases only; {version} has no prerelease suffix")
+    if channel == "main" and is_prerelease:
+        raise ValueError(f"the main branch publishes stable X.Y.Z only; {version} has a prerelease suffix")
+    return is_prerelease
 
 
 def runtime_files(root=REPO_ROOT):
@@ -77,9 +104,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Build the Mantra Remote Script release zip.")
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist")
     parser.add_argument("--print-version", action="store_true", help="print __version__ and exit")
+    parser.add_argument(
+        "--check-channel",
+        choices=CHANNELS,
+        help="exit non-zero if __version__ does not suit the branch; print true for a prerelease, false for stable",
+    )
     args = parser.parse_args(argv)
     if args.print_version:
         print(read_version())
+        return 0
+    if args.check_channel:
+        try:
+            is_prerelease = release_is_prerelease(read_version(), args.check_channel)
+        except ValueError as error:
+            print(f"Release channel check failed: {error}", file=sys.stderr)
+            return 1
+        print("true" if is_prerelease else "false")
         return 0
     zip_path, sha_path = build_package(args.out_dir)
     print(zip_path)

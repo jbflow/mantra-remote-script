@@ -2,8 +2,8 @@ name: Release
 
 on:
   push:
-    # Alpha: releases come from dev until the 1.0.0 public release, then move back to main.
-    branches: [dev]
+    # dev publishes prereleases (for example 0.5.0-beta); main publishes stable X.Y.Z only.
+    branches: [dev, main]
 
 permissions:
   contents: write
@@ -17,6 +17,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check version suits the branch
+        id: channel
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          prerelease="$(python3 scripts/package_remote_script.py --check-channel "$BRANCH")"
+          echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
 
       - name: Read version and check for an existing tag
         id: version
@@ -60,9 +68,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
         run: |
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
           gh release create "v${VERSION}" dist/*.zip dist/*.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "Mantra Remote Script v${VERSION}" \
-            --notes-file "$RUNNER_TEMP/release-notes.md"
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "${flags[@]}"
