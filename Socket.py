@@ -56,8 +56,8 @@ OUTGOING_QUEUE_SIZE = 32
 AUTH_PROTOCOL_VERSION = PROTOCOL_VERSION
 PAIRING_NOTICE_INTERVAL_SECONDS = 3
 ALLOWED_WEB_ORIGINS = (
-    'https://mantra.taoflowaudio.com',
-    'https://mantra-dev.taoflowaudio.com',
+    'https://musicmantra.app',
+    'https://dev.musicmantra.app',
     # Next.js serves the local frontend on 3000 and moves to 3001 when 3000 is busy.
     'http://localhost:3000',
     'http://localhost:3001',

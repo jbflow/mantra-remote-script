@@ -210,7 +210,7 @@ class _Client:
         self.sock = self._connect(port)
         self.buffer = b''
         key = base64.b64encode(os.urandom(16)).decode('ascii')
-        self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://mantra.taoflowaudio.com\r\nUpgrade: websocket\r\n'
+        self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://musicmantra.app\r\nUpgrade: websocket\r\n'
                            'Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n'
                            % key).encode('ascii'))
         response = b''

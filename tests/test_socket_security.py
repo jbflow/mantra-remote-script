@@ -17,7 +17,7 @@ import Security as security  # noqa: E402
 import version as script_version  # noqa: E402
 
 PAIRING_CODE = '042713'
-ORIGIN = 'https://mantra.taoflowaudio.com'
+ORIGIN = 'https://musicmantra.app'
 
 
 def make_server(**kwargs):
@@ -150,8 +150,8 @@ def listen(monkeypatch, **kwargs):
 
 
 @pytest.mark.parametrize('origin,allowed', [
-    ('https://mantra.taoflowaudio.com', True),
-    ('https://mantra-dev.taoflowaudio.com', True),
+    ('https://musicmantra.app', True),
+    ('https://dev.musicmantra.app', True),
     ('http://localhost:3000', True),
     ('http://localhost:3001', True),
     ('http://localhost:3002', False),
@@ -161,19 +161,22 @@ def listen(monkeypatch, **kwargs):
     ('https://localhost:3000', False),
     ('http://localhost:3000.evil.com', False),
     ('http://192.168.1.20:3000', False),
-    ('https://mantra.taoflowaudio.com.evil.com', False),
-    ('https://mantra-dev.taoflowaudio.com.evil.com', False),
-    ('https://evilmantra.taoflowaudio.com', False),
-    ('https://sub.mantra.taoflowaudio.com', False),
-    ('http://mantra.taoflowaudio.com', False),
-    ('http://mantra-dev.taoflowaudio.com', False),
-    ('https://mantra.taoflowaudio.com:8443', False),
-    ('https://mantra.taoflowaudio.com/', False),
+    ('https://musicmantra.app.evil.com', False),
+    ('https://dev.musicmantra.app.evil.com', False),
+    ('https://evilmusicmantra.app', False),
+    ('https://sub.musicmantra.app', False),
+    ('https://dev.dev.musicmantra.app', False),
+    ('http://musicmantra.app', False),
+    ('http://dev.musicmantra.app', False),
+    ('https://musicmantra.app:8443', False),
+    ('https://musicmantra.app/', False),
+    ('https://mantra.taoflowaudio.com', False),
+    ('https://mantra-dev.taoflowaudio.com', False),
     ('null', False),
     (None, False),
     ('', False),
-    (' https://mantra.taoflowaudio.com', False),
-    ('https://mantra.taoflowaudio.com\r\nX-Evil: yes', False),
+    (' https://musicmantra.app', False),
+    ('https://musicmantra.app\r\nX-Evil: yes', False),
 ])
 def test_origin_allow_list(origin, allowed):
     assert script_socket.is_origin_allowed(origin) is allowed
