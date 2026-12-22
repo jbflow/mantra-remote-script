@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - MIT `LICENSE` file.
 
 ### Changed
+- The WebSocket listener binds to all IPv4 interfaces (`0.0.0.0`), so devices on the same local network can reach it. Pairing and origin checks still apply.
 - WebSocket origins are `https://musicmantra.app` and `https://dev.musicmantra.app`, replacing the taoflowaudio.com hosts.
 - The localhost origins `http://localhost:3000` and `http://localhost:3001` are rejected unless `MANTRA_LOCAL_DEV_ORIGINS=1`.
 
