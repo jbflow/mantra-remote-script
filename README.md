@@ -39,8 +39,8 @@ localhost. Origin checks provide defense in depth and are not the credential. Th
 against privileged malware or untrusted code already running as the same operating-system user.
 
 For user installation and connection steps, follow the central
-[installation guide](https://github.com/jbflow/mantra-docs/blob/main/docs/INSTALLATION.md) and
-[Ableton Live guide](https://github.com/jbflow/mantra-docs/blob/main/docs/ABLETON_LIVE.md).
+[installation guide](https://github.com/jbflow/mantra/blob/dev/docs/INSTALLATION.md) and
+[Ableton Live guide](https://github.com/jbflow/mantra/blob/dev/docs/ABLETON_LIVE.md).
 
 ## Tests
 
