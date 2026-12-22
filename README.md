@@ -32,8 +32,9 @@ closes active and pending connections, expires the pairing code, and discards in
 authentication state. Remembered public credentials remain on the host so a later Live launch can
 recognize the device; they can be revoked by removing the corresponding entry/file.
 
-The transport is standard `ws://` on localhost with no TLS or certificates. Remote devices are not
-supported. Chrome may ask permission for the hosted HTTPS app to connect to local software.
+The transport is standard `ws://` with no TLS or certificates. The socket listens on all network
+interfaces, so devices on the same local network can reach it. Pairing is the only gate for those
+devices. Chrome may ask permission for the hosted HTTPS app to connect to local software.
 Remembered-device authentication requires Web Crypto in a secure context, such as HTTPS or
 localhost. Origin checks provide defense in depth and are not the credential. This does not protect
 against privileged malware or untrusted code already running as the same operating-system user.
@@ -70,7 +71,7 @@ other value leaves localhost origins rejected.
 ## Ableton Live integration
 
 Install this script in Live's User Library and enable it as a control surface. The script binds to
-IPv4 loopback on the first available port from `39031` through `39038`. The frontend searches this
+all IPv4 interfaces (`0.0.0.0`) on the first available port from `39031` through `39038`. The frontend searches this
 range automatically. On load, Live's status bar shows `websocket opened at <IP>:<port>` once, using the
 machine's LAN address; the pairing code messages replace it when a code is requested.
 

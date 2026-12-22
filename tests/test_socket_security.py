@@ -142,7 +142,7 @@ def listen(monkeypatch, **kwargs):
     server = make_server(**kwargs)
     server.start()
     deadline = time.time() + 2
-    while server.socket is None or server.socket.getsockname() != ('127.0.0.1', port):
+    while server.socket is None or server.socket.getsockname() != ('0.0.0.0', port):
         if time.time() > deadline:
             raise AssertionError('server did not bind')
         time.sleep(0.01)
