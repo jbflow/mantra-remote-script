@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - Pairing back-off persists across code windows. Failed attempts are counted across codes, so a new code cannot reset a lockout. Each consecutive lockout doubles the wait (five minutes, capped at one hour), and a successful pairing clears it.
+- WebSocket origin check accepts only `https://mantra.taoflowaudio.com`, `https://mantra-dev.taoflowaudio.com`, and `http://localhost:3000` or `3001`. Loopback addresses on other ports and suffix-attack domains are rejected.
 
 ## [0.4.0] - 2026-12-21
 
