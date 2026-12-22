@@ -60,6 +60,13 @@ adopting a new mock revision. Passing the suite validates behavior against the m
 Run `python scripts/package_remote_script.py` to build `dist/mantra-remote-script-<version>.zip`, whose
 single top-level folder is `Mantra/`. A matching `.sha256` file is written beside it.
 
+## Developer notes
+
+The WebSocket accepts only the hosted production origins by default. To test a frontend served from
+`http://localhost:3000` or `http://localhost:3001`, set `MANTRA_LOCAL_DEV_ORIGINS=1` in the
+environment that launches Live, then restart Live. The variable is read when the script loads; any
+other value leaves localhost origins rejected.
+
 ## Ableton Live integration
 
 Install this script in Live's User Library and enable it as a control surface. The script binds to

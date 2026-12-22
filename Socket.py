@@ -55,13 +55,24 @@ MAX_CONNECTION_THREADS = 4
 OUTGOING_QUEUE_SIZE = 32
 AUTH_PROTOCOL_VERSION = PROTOCOL_VERSION
 PAIRING_NOTICE_INTERVAL_SECONDS = 3
-ALLOWED_WEB_ORIGINS = (
+PRODUCTION_WEB_ORIGINS = (
     'https://musicmantra.app',
     'https://dev.musicmantra.app',
-    # Next.js serves the local frontend on 3000 and moves to 3001 when 3000 is busy.
+)
+# Next.js serves the local frontend on 3000 and moves to 3001 when 3000 is busy.
+LOCAL_DEV_WEB_ORIGINS = (
     'http://localhost:3000',
     'http://localhost:3001',
 )
+
+
+def allowed_web_origins(environ):
+    if environ.get('MANTRA_LOCAL_DEV_ORIGINS') == '1':
+        return PRODUCTION_WEB_ORIGINS + LOCAL_DEV_WEB_ORIGINS
+    return PRODUCTION_WEB_ORIGINS
+
+
+ALLOWED_WEB_ORIGINS = allowed_web_origins(os.environ)
 HEADER_NAME_CHARACTERS = set(string.ascii_letters + string.digits + "!#$%&'*+-.^_`|~")
 
 

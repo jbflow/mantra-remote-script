@@ -152,8 +152,8 @@ def listen(monkeypatch, **kwargs):
 @pytest.mark.parametrize('origin,allowed', [
     ('https://musicmantra.app', True),
     ('https://dev.musicmantra.app', True),
-    ('http://localhost:3000', True),
-    ('http://localhost:3001', True),
+    ('http://localhost:3000', False),
+    ('http://localhost:3001', False),
     ('http://localhost:3002', False),
     ('http://localhost', False),
     ('http://127.0.0.1:3000', False),
@@ -178,8 +178,24 @@ def listen(monkeypatch, **kwargs):
     (' https://musicmantra.app', False),
     ('https://musicmantra.app\r\nX-Evil: yes', False),
 ])
-def test_origin_allow_list(origin, allowed):
+def test_origin_allow_list(monkeypatch, origin, allowed):
+    monkeypatch.setattr(script_socket, 'ALLOWED_WEB_ORIGINS', script_socket.allowed_web_origins({}))
     assert script_socket.is_origin_allowed(origin) is allowed
+
+
+@pytest.mark.parametrize('environ,local_allowed', [
+    ({}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': '1'}, True),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': '0'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': 'true'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': 'yes'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': ''}, False),
+])
+def test_local_dev_origins_need_explicit_opt_in(monkeypatch, environ, local_allowed):
+    monkeypatch.setattr(script_socket, 'ALLOWED_WEB_ORIGINS', script_socket.allowed_web_origins(environ))
+    assert script_socket.is_origin_allowed('http://localhost:3000') is local_allowed
+    assert script_socket.is_origin_allowed('http://localhost:3001') is local_allowed
+    assert script_socket.is_origin_allowed(ORIGIN) is True
 
 
 def test_pairing_notice_repeats_until_code_expires():
