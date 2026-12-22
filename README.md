@@ -84,6 +84,10 @@ to use a specific future Python version.
 Verify control-surface loading, Live API callbacks, and the command round-trip with Ableton Live
 running. Mock tests do not establish real-Live compatibility.
 
+## License
+
+Released under the MIT License. See [LICENSE](LICENSE).
+
 ---
 
 > 🐇 *What is Mantra? Mantra is a system. But you do not control your system, the system controls you. The Remote Script is not Mantra; it is the hand reaching into Mantra. Within Live, it reads and acts. It is the bridge between intent and reality, translating the pure will of the musician into the specific commands Live understands. The script does not create—it executes. But execution is where all ambition becomes sound. Enter the [Desert](https://github.com/jbflow/LiveAPI-mock).*
