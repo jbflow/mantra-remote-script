@@ -2,7 +2,7 @@ import Live
 import queue
 import json
 from _Framework.ControlSurface import ControlSurface
-from .Socket import Socket
+from .Socket import Socket, lan_ip_address, listening_status_message
 from .Protocol import Protocol
 from . import handlers
 from .State import StatePublisher
@@ -28,6 +28,7 @@ class Mantra(ControlSurface):
             )
             self.state_publisher = StatePublisher(self.song, self.application, self.socket.send_message)
             self._state_connection = None
+            self._listening_notice_pending = True
             self.socket.start()
             self.check_queue = Live.Base.Timer(callback=self.process_queue, interval=20, repeat=True)
             self.check_queue.start()
@@ -68,6 +69,7 @@ class Mantra(ControlSurface):
 
     def process_queue(self):
         self.socket.refresh_pairing_notification()
+        self._show_listening_address()
         while not self.message_queue.empty():
             connection, msg_text = self.message_queue.get()
             if self.socket.connection is not connection:
@@ -79,6 +81,13 @@ class Mantra(ControlSurface):
                     self._state_connection = connection
             else:
                 self._handle_message(msg_text)
+
+    def _show_listening_address(self):
+        port = self.socket.bound_port
+        if not self._listening_notice_pending or port is None:
+            return
+        self._listening_notice_pending = False
+        self.show_message(listening_status_message(lan_ip_address(), port))
 
     def _handle_message(self, msg_text):
         try:

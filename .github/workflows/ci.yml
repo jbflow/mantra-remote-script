@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -31,11 +32,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jbflow/musical-intent-protocol
-          ref: dcdc1ed0ab7d0162532ebe6cb7197a15d9420743
+          ref: v0.3.1
           path: musical-intent-protocol
 
       - name: Install test dependencies
         run: python -m pip install --no-cache-dir -r requirements-test.txt
+
+      - name: Build Remote Script package
+        run: |
+          zip_path="$(python scripts/package_remote_script.py --out-dir dist | sed -n '1p')"
+          (cd dist && sha256sum -c "$(basename "$zip_path").sha256")
+          echo "MANTRA_PACKAGE_ZIP=${GITHUB_WORKSPACE}/${zip_path}" >> "$GITHUB_ENV"
 
       - name: Run Remote Script tests with LiveAPI-mock
         env:

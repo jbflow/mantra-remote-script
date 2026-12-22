@@ -106,3 +106,53 @@ def test_missing_amount_is_an_error(pad, run):
 def test_unknown_track_is_an_error(pad, run):
     result = run('mixer', 'set', target={'track_name': 'Nope'}, control='volume', display_value=0)
     assert result['status'] == 'error'
+
+
+@pytest.fixture
+def routed_pad(pad):
+    pad._update('output_routings', ['Master', 'Sends Only'])
+    pad._update('output_sub_routings', ['All Channels', 'Ch 1'])
+    pad._update('input_routings', ['Ext. In', 'No Input'])
+    pad._update('input_sub_routings', ['All Ins', '1'])
+    return pad
+
+
+def test_set_output_routing_by_name(routed_pad, ok):
+    result = ok('mixer', 'set_routing', target=target(), direction='output', routing_name='sends only')
+    assert routed_pad.current_output_routing == 'Sends Only'
+    assert result['details'] == {'direction': 'output', 'routing': 'Sends Only'}
+
+
+def test_set_input_routing_with_sub_routing(routed_pad, ok):
+    result = ok('mixer', 'set_routing', target=target(), direction='input',
+                routing_name='Ext. In', sub_routing_name='1')
+    assert routed_pad.current_input_routing == 'Ext. In'
+    assert routed_pad.current_input_sub_routing == '1'
+    assert result['details'] == {'direction': 'input', 'routing': 'Ext. In', 'sub_routing': '1'}
+
+
+def test_unknown_routing_lists_what_live_reports(routed_pad, run):
+    result = run('mixer', 'set_routing', target=target(), direction='output', routing_name='Nowhere')
+    assert result['status'] == 'error'
+    assert "'Master', 'Sends Only'" in result['details']['message']
+
+
+def test_unknown_sub_routing_lists_what_live_reports(routed_pad, run):
+    routed_pad.current_output_routing = 'Master'
+    result = run('mixer', 'set_routing', target=target(), direction='output',
+                 routing_name='Sends Only', sub_routing_name='Ch 9')
+    assert result['status'] == 'error'
+    assert "'All Channels', 'Ch 1'" in result['details']['message']
+    assert routed_pad.current_output_routing == 'Master'
+
+
+def test_track_without_routings_says_none(pad, run):
+    result = run('mixer', 'set_routing', target=target(), direction='input', routing_name='Ext. In')
+    assert result['status'] == 'error'
+    assert 'Live reports: none' in result['details']['message']
+
+
+def test_routing_direction_must_be_input_or_output(routed_pad, run):
+    result = run('mixer', 'set_routing', target=target(), direction='both', routing_name='Master')
+    assert result['status'] == 'error'
+    assert 'direction' in result['details']['message']

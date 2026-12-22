@@ -17,6 +17,12 @@ def _reset_live():
     Live.reset()
 
 
+@pytest.fixture(autouse=True)
+def _isolated_device_store(tmp_path, monkeypatch):
+    import Security
+    monkeypatch.setattr(Security, 'DEFAULT_DEVICE_STORE_PATH', str(tmp_path / 'remembered-devices.json'))
+
+
 @pytest.fixture
 def mock_live_session():
     """A fresh mock Live Song (the same object Live.Application.get_application().get_document() returns)."""

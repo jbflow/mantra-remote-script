@@ -27,7 +27,7 @@ EXAMPLES = Path(
     )
 )
 DOMAINS = {'transport', 'structure', 'parameters', 'performance'}
-PAIRING_CODE = '0427'
+PAIRING_CODE = '042713'
 
 
 # ------------------------------------------------------------------ examples and their expectations
@@ -210,7 +210,7 @@ class _Client:
         self.sock = self._connect(port)
         self.buffer = b''
         key = base64.b64encode(os.urandom(16)).decode('ascii')
-        self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://mantra.taoflowaudio.com\r\nUpgrade: websocket\r\n'
+        self.sock.sendall(('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://musicmantra.app\r\nUpgrade: websocket\r\n'
                            'Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n'
                            % key).encode('ascii'))
         response = b''
@@ -309,6 +309,10 @@ def client(script_port):
 
 # ------------------------------------------------------------------ tests
 
+@pytest.mark.skipif(
+    not EXAMPLES.is_dir(),
+    reason='MIP examples not found; check out musical-intent-protocol beside this repo or set MIP_EXAMPLES',
+)
 def test_every_contract_example_has_a_setup_and_a_check():
     assert set(_example_names()) == set(CONTRACT)
 

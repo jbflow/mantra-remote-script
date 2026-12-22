@@ -10,7 +10,6 @@ import threading
 import time
 import string
 from threading import Thread, Lock
-from urllib.parse import urlparse
 
 try:
     from .Logging import logger
@@ -23,6 +22,11 @@ try:
 except ImportError:
     start_port = 39031
     end_port = 39038
+
+try:
+    from .version import __version__ as SCRIPT_VERSION, PROTOCOL_VERSION
+except ImportError:
+    from version import __version__ as SCRIPT_VERSION, PROTOCOL_VERSION
 
 try:
     from .Security import (
@@ -49,12 +53,26 @@ IDLE_TIMEOUT_SECONDS = 300
 SEND_TIMEOUT_SECONDS = 5
 MAX_CONNECTION_THREADS = 4
 OUTGOING_QUEUE_SIZE = 32
-AUTH_PROTOCOL_VERSION = 2
-PAIRING_NOTICE_INTERVAL_SECONDS = 1
-ALLOWED_WEB_ORIGINS = (
-    'https://mantra.taoflowaudio.com',
-    'http://localhost:3000',
+AUTH_PROTOCOL_VERSION = PROTOCOL_VERSION
+PAIRING_NOTICE_INTERVAL_SECONDS = 3
+PRODUCTION_WEB_ORIGINS = (
+    'https://musicmantra.app',
+    'https://dev.musicmantra.app',
 )
+# Next.js serves the local frontend on 3000 and moves to 3001 when 3000 is busy.
+LOCAL_DEV_WEB_ORIGINS = (
+    'http://localhost:3000',
+    'http://localhost:3001',
+)
+
+
+def allowed_web_origins(environ):
+    if environ.get('MANTRA_LOCAL_DEV_ORIGINS') == '1':
+        return PRODUCTION_WEB_ORIGINS + LOCAL_DEV_WEB_ORIGINS
+    return PRODUCTION_WEB_ORIGINS
+
+
+ALLOWED_WEB_ORIGINS = allowed_web_origins(os.environ)
 HEADER_NAME_CHARACTERS = set(string.ascii_letters + string.digits + "!#$%&'*+-.^_`|~")
 
 
@@ -65,30 +83,29 @@ class WebSocketProtocolError(Exception):
 
 
 def is_origin_allowed(origin):
-    """Return whether Origin is one of the exact browser origins Mantra supports."""
-    if not isinstance(origin, str) or not origin or origin != origin.strip():
-        return False
-    if '\r' in origin or '\n' in origin or origin.endswith('/'):
-        return False
+    """Return whether Origin exactly matches an entry in ALLOWED_WEB_ORIGINS.
+
+    Scheme, host and port must all match. Subdomains, suffix-attack hosts, other
+    ports or localhost addresses, and a missing Origin are rejected.
+    """
+    return isinstance(origin, str) and origin in ALLOWED_WEB_ORIGINS
+
+
+def lan_ip_address():
+    """Return the local address of the default route, or 127.0.0.1 when there is no route.
+
+    Connecting a UDP socket only selects a route; no packet is sent.
+    """
     try:
-        parsed = urlparse(origin.lower())
-        if (
-            parsed.scheme not in ('http', 'https')
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.hostname is None
-            or parsed.path
-            or parsed.params
-            or parsed.query
-            or parsed.fragment
-        ):
-            return False
-        parsed.port
-    except (ValueError, UnicodeError):
-        return False
-    return origin.lower() in ALLOWED_WEB_ORIGINS or (
-        parsed.scheme == 'http' and parsed.hostname in ('localhost', '127.0.0.1', '::1')
-    )
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(('8.8.8.8', 80))
+            return probe.getsockname()[0]
+    except OSError:
+        return '127.0.0.1'
+
+
+def listening_status_message(ip, port):
+    return 'websocket opened at %s:%s' % (ip, port)
 
 
 class Socket(Thread):
@@ -189,9 +206,9 @@ class Socket(Thread):
 
         for port in range(start_port, end_port + 1):
             try:
-                listener.bind(('127.0.0.1', port))
+                listener.bind(('0.0.0.0', port))
                 self.bound_port = port
-                logger.info('Server started on ws://127.0.0.1:%s', port)
+                logger.info('Server started on ws://%s:%s', lan_ip_address(), port)
                 break
             except socket.error as error:
                 logger.warning('Port %s is unavailable: %s', port, error)
@@ -318,6 +335,8 @@ class Socket(Thread):
         challenge = json.dumps({
             'type': 'auth_challenge',
             'version': AUTH_PROTOCOL_VERSION,
+            'script_version': SCRIPT_VERSION,
+            'protocol_version': PROTOCOL_VERSION,
             'nonce': server_nonce,
             'pairing_available': self._pairing.available(),
         }, separators=(',', ':'))
@@ -362,7 +381,7 @@ class Socket(Thread):
             }, separators=(',', ':')).encode('utf-8'))
             response_text = self.receive_message(
                 connection,
-                deadline=time.monotonic() + min(expires_in, 30),
+                deadline=time.monotonic() + expires_in,
                 max_message_bytes=2048,
             )
             if response_text is None:

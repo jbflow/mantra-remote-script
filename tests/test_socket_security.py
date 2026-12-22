@@ -14,9 +14,10 @@ pytest.importorskip("Live")
 
 import Socket as script_socket  # noqa: E402
 import Security as security  # noqa: E402
+import version as script_version  # noqa: E402
 
-PAIRING_CODE = '0427'
-ORIGIN = 'https://mantra.taoflowaudio.com'
+PAIRING_CODE = '042713'
+ORIGIN = 'https://musicmantra.app'
 
 
 def make_server(**kwargs):
@@ -141,7 +142,7 @@ def listen(monkeypatch, **kwargs):
     server = make_server(**kwargs)
     server.start()
     deadline = time.time() + 2
-    while server.socket is None or server.socket.getsockname() != ('127.0.0.1', port):
+    while server.socket is None or server.socket.getsockname() != ('0.0.0.0', port):
         if time.time() > deadline:
             raise AssertionError('server did not bind')
         time.sleep(0.01)
@@ -149,21 +150,64 @@ def listen(monkeypatch, **kwargs):
 
 
 @pytest.mark.parametrize('origin,allowed', [
-    ('https://mantra.taoflowaudio.com', True),
-    ('http://localhost:3000', True),
-    ('http://127.0.0.1:3000', True),
-    ('http://localhost:3001', True),
+    ('https://musicmantra.app', True),
+    ('https://dev.musicmantra.app', True),
+    ('http://localhost:3000', False),
+    ('http://localhost:3001', False),
+    ('http://localhost:3002', False),
+    ('http://localhost', False),
+    ('http://127.0.0.1:3000', False),
+    ('http://[::1]:3000', False),
+    ('https://localhost:3000', False),
+    ('http://localhost:3000.evil.com', False),
     ('http://192.168.1.20:3000', False),
-    ('https://mantra.taoflowaudio.com.evil.com', False),
-    ('http://mantra.taoflowaudio.com', False),
-    ('https://mantra.taoflowaudio.com/', False),
+    ('https://musicmantra.app.evil.com', False),
+    ('https://dev.musicmantra.app.evil.com', False),
+    ('https://evilmusicmantra.app', False),
+    ('https://sub.musicmantra.app', False),
+    ('https://dev.dev.musicmantra.app', False),
+    ('http://musicmantra.app', False),
+    ('http://dev.musicmantra.app', False),
+    ('https://musicmantra.app:8443', False),
+    ('https://musicmantra.app/', False),
+    ('https://mantra.taoflowaudio.com', False),
+    ('https://mantra-dev.taoflowaudio.com', False),
     ('null', False),
     (None, False),
-    (' https://mantra.taoflowaudio.com', False),
-    ('https://mantra.taoflowaudio.com\r\nX-Evil: yes', False),
+    ('', False),
+    (' https://musicmantra.app', False),
+    ('https://musicmantra.app\r\nX-Evil: yes', False),
 ])
-def test_origin_allow_list(origin, allowed):
+def test_origin_allow_list(monkeypatch, origin, allowed):
+    monkeypatch.setattr(script_socket, 'ALLOWED_WEB_ORIGINS', script_socket.allowed_web_origins({}))
     assert script_socket.is_origin_allowed(origin) is allowed
+
+
+@pytest.mark.parametrize('environ,local_allowed', [
+    ({}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': '1'}, True),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': '0'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': 'true'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': 'yes'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': ''}, False),
+])
+def test_local_dev_origins_need_explicit_opt_in(monkeypatch, environ, local_allowed):
+    monkeypatch.setattr(script_socket, 'ALLOWED_WEB_ORIGINS', script_socket.allowed_web_origins(environ))
+    assert script_socket.is_origin_allowed('http://localhost:3000') is local_allowed
+    assert script_socket.is_origin_allowed('http://localhost:3001') is local_allowed
+    assert script_socket.is_origin_allowed(ORIGIN) is True
+
+
+def test_listening_status_message_is_one_line():
+    assert script_socket.listening_status_message('192.168.1.20', 39031) == 'websocket opened at 192.168.1.20:39031'
+
+
+def test_lan_ip_address_falls_back_to_loopback_without_route(monkeypatch):
+    class NoRoute:
+        def __init__(self, *args):
+            raise OSError('network unreachable')
+    monkeypatch.setattr(script_socket.socket, 'socket', NoRoute)
+    assert script_socket.lan_ip_address() == '127.0.0.1'
 
 
 def test_pairing_notice_repeats_until_code_expires():
@@ -179,12 +223,14 @@ def test_pairing_notice_repeats_until_code_expires():
     now[0] = 0.5
     assert not server.refresh_pairing_notification()
     now[0] = 1.0
-    assert server.refresh_pairing_notification()
-    now[0] = 29.0
-    assert server.refresh_pairing_notification()
-    now[0] = 30.0
     assert not server.refresh_pairing_notification()
-    assert messages == ['Mantra pairing code: 0427'] * 3
+    now[0] = 3.0
+    assert server.refresh_pairing_notification()
+    now[0] = 299.0
+    assert server.refresh_pairing_notification()
+    now[0] = 300.0
+    assert not server.refresh_pairing_notification()
+    assert messages == ['Mantra pairing code: 042713'] * 3
 
 
 def test_valid_websocket_handshake_and_accept_value():
@@ -277,7 +323,7 @@ def test_pairing_start_generates_and_displays_code_then_authenticates(tmp_path):
         'version': 2,
         'expires_in': security.PAIRING_LIFETIME_SECONDS,
     }
-    assert len(server.pairing_code) == 4
+    assert len(server.pairing_code) == 6
     assert server.refresh_pairing_notification() is True
     assert messages == ['Mantra pairing code: %s' % server.pairing_code]
 
@@ -351,7 +397,7 @@ def test_pairing_code_is_generated_on_demand_and_replaced_after_use(tmp_path):
     assert first.pairing_code == PAIRING_CODE
     assert first._pairing.consume(PAIRING_CODE) == 'ok'
     next_code, unused_expires_in = first._pairing.start()
-    assert len(next_code) == 4
+    assert len(next_code) == 6
     assert first._pairing.available()
 
 
@@ -359,16 +405,16 @@ def test_production_pairing_starts_only_when_requested():
     server = script_socket.Socket(None, lambda *_: None)
     assert server.pairing_code is None
     code, expires_in = server._pairing.start()
-    assert len(code) == 4
+    assert len(code) == 6
     assert expires_in == security.PAIRING_LIFETIME_SECONDS
 
 
 def test_expired_pairing_can_be_started_again():
     now = [0]
-    pairing = security.PairingManager('0427', lambda: now[0])
-    now[0] = 31
+    pairing = security.PairingManager('042713', lambda: now[0])
+    now[0] = security.PAIRING_LIFETIME_SECONDS + 1
     code, expires_in = pairing.start()
-    assert len(code) == 4
+    assert len(code) == 6
     assert expires_in == security.PAIRING_LIFETIME_SECONDS
 
 
@@ -428,7 +474,7 @@ def test_remembered_device_public_key_persists_and_authenticates(tmp_path):
         persisted = json.load(store)
     assert persisted['devices']['device-remembered-0001']['public_key'] == public_key
 
-    restarted = make_server(pairing_code='9999', device_store_path=path)
+    restarted = make_server(pairing_code='999999', device_store_path=path)
     connection, client = socket.socketpair()
     worker = threading.Thread(
         target=restarted._authenticate_connection, args=(connection,)
@@ -472,15 +518,91 @@ def test_device_signature_must_match_challenge(tmp_path):
 
 def test_pairing_expires_and_locks_after_five_attempts():
     now = [0]
-    pairing = security.PairingManager('0427', lambda: now[0])
-    assert [pairing.consume('9999') for unused in range(5)] == [
+    pairing = security.PairingManager('042713', lambda: now[0])
+    assert [pairing.consume('999999') for unused in range(5)] == [
         'invalid', 'invalid', 'invalid', 'invalid', 'locked'
     ]
-    assert pairing.consume('0427') == 'locked'
+    assert pairing.consume('042713') == 'locked'
 
-    expiring = security.PairingManager('0427', lambda: now[0])
-    now[0] = 31
-    assert expiring.consume('0427') == 'expired'
+    expiring = security.PairingManager('042713', lambda: now[0])
+    now[0] = security.PAIRING_LIFETIME_SECONDS + 1
+    assert expiring.consume('042713') == 'expired'
+
+
+def test_lockout_clears_code_until_back_off_ends():
+    now = [0]
+    pairing = security.PairingManager('042713', lambda: now[0])
+    for unused in range(5):
+        pairing.consume('999999')
+    assert pairing.code is None
+    assert pairing.start() == (None, security.PAIRING_LOCKOUT_BASE_SECONDS)
+    now[0] = security.PAIRING_LOCKOUT_BASE_SECONDS
+    code, unused_expires_in = pairing.start()
+    assert len(code) == 6
+
+
+def _wrong_code(code):
+    return '000000' if code != '000000' else '111111'
+
+
+def _fail_current_code_until_locked(pairing):
+    results = [pairing.consume(_wrong_code(pairing.code)) for unused in range(security.MAX_PAIRING_ATTEMPTS)]
+    assert results[-1] == 'locked'
+    return results
+
+
+def test_new_code_window_does_not_reset_failed_attempts():
+    now = [0]
+    pairing = security.PairingManager(None, lambda: now[0])
+    pairing.start()
+    assert [pairing.consume(_wrong_code(pairing.code)) for unused in range(3)] == ['invalid'] * 3
+    now[0] = security.PAIRING_LIFETIME_SECONDS
+    pairing.start()
+    assert pairing.consume(_wrong_code(pairing.code)) == 'invalid'
+    assert pairing.consume(_wrong_code(pairing.code)) == 'locked'
+
+
+def test_lockout_persists_after_code_window_would_have_expired():
+    now = [0]
+    pairing = security.PairingManager(None, lambda: now[0])
+    code, unused_expires_in = pairing.start()
+    for unused in range(4):
+        assert pairing.consume(_wrong_code(code)) == 'invalid'
+    now[0] = 290
+    assert pairing.consume(_wrong_code(code)) == 'locked'
+    now[0] = security.PAIRING_LIFETIME_SECONDS
+    assert pairing.start() == (None, 290)
+    assert pairing.consume(code) == 'locked'
+    assert not pairing.available()
+    now[0] = 290 + security.PAIRING_LOCKOUT_BASE_SECONDS
+    code, unused_expires_in = pairing.start()
+    assert len(code) == 6
+
+
+def test_back_off_doubles_for_each_consecutive_lockout_up_to_cap():
+    now = [0]
+    pairing = security.PairingManager(None, lambda: now[0])
+    expected_waits = [300, 600, 1200, 2400, 3600, 3600]
+    for wait in expected_waits:
+        assert pairing.start()[0] is not None
+        _fail_current_code_until_locked(pairing)
+        assert pairing.start() == (None, wait)
+        now[0] += wait
+
+
+def test_successful_pairing_resets_failures_and_back_off():
+    now = [0]
+    pairing = security.PairingManager(None, lambda: now[0])
+    pairing.start()
+    _fail_current_code_until_locked(pairing)
+    now[0] += security.PAIRING_LOCKOUT_BASE_SECONDS
+    code, unused_expires_in = pairing.start()
+    assert pairing.consume(code) == 'ok'
+
+    code, unused_expires_in = pairing.start()
+    assert [pairing.consume(_wrong_code(code)) for unused in range(4)] == ['invalid'] * 4
+    assert pairing.consume(_wrong_code(code)) == 'locked'
+    assert pairing.start() == (None, security.PAIRING_LOCKOUT_BASE_SECONDS)
 
 
 def test_revoking_device_removes_credential_and_active_session(tmp_path):
@@ -564,6 +686,19 @@ def test_unauthenticated_client_cannot_invoke_application_callback(monkeypatch):
         recv_server_frame(client)
         time.sleep(0.05)
         assert invoked == []
+    finally:
+        client.close()
+        server.disconnect()
+
+
+def test_auth_challenge_reports_script_and_protocol_versions(monkeypatch):
+    server, port = listen(monkeypatch)
+    client, initial = open_handshake(port)
+    try:
+        unused_opcode, payload = recv_server_frame(client, initial)
+        challenge = json.loads(payload.decode())
+        assert challenge['script_version'] == script_version.__version__
+        assert challenge['protocol_version'] == script_version.PROTOCOL_VERSION
     finally:
         client.close()
         server.disconnect()
