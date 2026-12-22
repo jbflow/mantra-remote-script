@@ -10,7 +10,6 @@ import threading
 import time
 import string
 from threading import Thread, Lock
-from urllib.parse import urlparse
 
 try:
     from .Logging import logger
@@ -58,7 +57,10 @@ AUTH_PROTOCOL_VERSION = PROTOCOL_VERSION
 PAIRING_NOTICE_INTERVAL_SECONDS = 3
 ALLOWED_WEB_ORIGINS = (
     'https://mantra.taoflowaudio.com',
+    'https://mantra-dev.taoflowaudio.com',
+    # Next.js serves the local frontend on 3000 and moves to 3001 when 3000 is busy.
     'http://localhost:3000',
+    'http://localhost:3001',
 )
 HEADER_NAME_CHARACTERS = set(string.ascii_letters + string.digits + "!#$%&'*+-.^_`|~")
 
@@ -70,30 +72,12 @@ class WebSocketProtocolError(Exception):
 
 
 def is_origin_allowed(origin):
-    """Return whether Origin is one of the exact browser origins Mantra supports."""
-    if not isinstance(origin, str) or not origin or origin != origin.strip():
-        return False
-    if '\r' in origin or '\n' in origin or origin.endswith('/'):
-        return False
-    try:
-        parsed = urlparse(origin.lower())
-        if (
-            parsed.scheme not in ('http', 'https')
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.hostname is None
-            or parsed.path
-            or parsed.params
-            or parsed.query
-            or parsed.fragment
-        ):
-            return False
-        parsed.port
-    except (ValueError, UnicodeError):
-        return False
-    return origin.lower() in ALLOWED_WEB_ORIGINS or (
-        parsed.scheme == 'http' and parsed.hostname in ('localhost', '127.0.0.1', '::1')
-    )
+    """Return whether Origin exactly matches an entry in ALLOWED_WEB_ORIGINS.
+
+    Scheme, host and port must all match. Subdomains, suffix-attack hosts, other
+    ports or localhost addresses, and a missing Origin are rejected.
+    """
+    return isinstance(origin, str) and origin in ALLOWED_WEB_ORIGINS
 
 
 class Socket(Thread):
