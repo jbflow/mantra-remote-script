@@ -17,7 +17,7 @@ import Security as security  # noqa: E402
 import version as script_version  # noqa: E402
 
 PAIRING_CODE = '042713'
-ORIGIN = 'https://mantra.taoflowaudio.com'
+ORIGIN = 'https://musicmantra.app'
 
 
 def make_server(**kwargs):
@@ -142,7 +142,7 @@ def listen(monkeypatch, **kwargs):
     server = make_server(**kwargs)
     server.start()
     deadline = time.time() + 2
-    while server.socket is None or server.socket.getsockname() != ('127.0.0.1', port):
+    while server.socket is None or server.socket.getsockname() != ('0.0.0.0', port):
         if time.time() > deadline:
             raise AssertionError('server did not bind')
         time.sleep(0.01)
@@ -150,10 +150,10 @@ def listen(monkeypatch, **kwargs):
 
 
 @pytest.mark.parametrize('origin,allowed', [
-    ('https://mantra.taoflowaudio.com', True),
-    ('https://mantra-dev.taoflowaudio.com', True),
-    ('http://localhost:3000', True),
-    ('http://localhost:3001', True),
+    ('https://musicmantra.app', True),
+    ('https://dev.musicmantra.app', True),
+    ('http://localhost:3000', False),
+    ('http://localhost:3001', False),
     ('http://localhost:3002', False),
     ('http://localhost', False),
     ('http://127.0.0.1:3000', False),
@@ -161,22 +161,53 @@ def listen(monkeypatch, **kwargs):
     ('https://localhost:3000', False),
     ('http://localhost:3000.evil.com', False),
     ('http://192.168.1.20:3000', False),
-    ('https://mantra.taoflowaudio.com.evil.com', False),
-    ('https://mantra-dev.taoflowaudio.com.evil.com', False),
-    ('https://evilmantra.taoflowaudio.com', False),
-    ('https://sub.mantra.taoflowaudio.com', False),
-    ('http://mantra.taoflowaudio.com', False),
-    ('http://mantra-dev.taoflowaudio.com', False),
-    ('https://mantra.taoflowaudio.com:8443', False),
-    ('https://mantra.taoflowaudio.com/', False),
+    ('https://musicmantra.app.evil.com', False),
+    ('https://dev.musicmantra.app.evil.com', False),
+    ('https://evilmusicmantra.app', False),
+    ('https://sub.musicmantra.app', False),
+    ('https://dev.dev.musicmantra.app', False),
+    ('http://musicmantra.app', False),
+    ('http://dev.musicmantra.app', False),
+    ('https://musicmantra.app:8443', False),
+    ('https://musicmantra.app/', False),
+    ('https://mantra.taoflowaudio.com', False),
+    ('https://mantra-dev.taoflowaudio.com', False),
     ('null', False),
     (None, False),
     ('', False),
-    (' https://mantra.taoflowaudio.com', False),
-    ('https://mantra.taoflowaudio.com\r\nX-Evil: yes', False),
+    (' https://musicmantra.app', False),
+    ('https://musicmantra.app\r\nX-Evil: yes', False),
 ])
-def test_origin_allow_list(origin, allowed):
+def test_origin_allow_list(monkeypatch, origin, allowed):
+    monkeypatch.setattr(script_socket, 'ALLOWED_WEB_ORIGINS', script_socket.allowed_web_origins({}))
     assert script_socket.is_origin_allowed(origin) is allowed
+
+
+@pytest.mark.parametrize('environ,local_allowed', [
+    ({}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': '1'}, True),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': '0'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': 'true'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': 'yes'}, False),
+    ({'MANTRA_LOCAL_DEV_ORIGINS': ''}, False),
+])
+def test_local_dev_origins_need_explicit_opt_in(monkeypatch, environ, local_allowed):
+    monkeypatch.setattr(script_socket, 'ALLOWED_WEB_ORIGINS', script_socket.allowed_web_origins(environ))
+    assert script_socket.is_origin_allowed('http://localhost:3000') is local_allowed
+    assert script_socket.is_origin_allowed('http://localhost:3001') is local_allowed
+    assert script_socket.is_origin_allowed(ORIGIN) is True
+
+
+def test_listening_status_message_is_one_line():
+    assert script_socket.listening_status_message('192.168.1.20', 39031) == 'websocket opened at 192.168.1.20:39031'
+
+
+def test_lan_ip_address_falls_back_to_loopback_without_route(monkeypatch):
+    class NoRoute:
+        def __init__(self, *args):
+            raise OSError('network unreachable')
+    monkeypatch.setattr(script_socket.socket, 'socket', NoRoute)
+    assert script_socket.lan_ip_address() == '127.0.0.1'
 
 
 def test_pairing_notice_repeats_until_code_expires():

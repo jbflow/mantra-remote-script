@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0-beta] - 2026-12-22
+
+### Added
+- On load, Live's status bar shows `websocket opened at <IP>:<port>` once, using the machine's LAN address (127.0.0.1 when there is no route).
+- Release workflow runs on `dev` and `main`. On `dev`, a prerelease version such as `0.5.0-beta` publishes a GitHub prerelease. On `main`, only a stable `X.Y.Z` publishes a normal release. Any other combination fails the job.
+- `MANTRA_LOCAL_DEV_ORIGINS=1` enables the localhost frontend origins for local development.
+- MIT `LICENSE` file.
+
+### Changed
+- WebSocket origins are `https://musicmantra.app` and `https://dev.musicmantra.app`, replacing the taoflowaudio.com hosts.
+- The localhost origins `http://localhost:3000` and `http://localhost:3001` are rejected unless `MANTRA_LOCAL_DEV_ORIGINS=1`.
+
+### Fixed
+- Socket timing tests no longer read the developer's remembered-device store. Store size could push the 0.5 s bounds over the limit and fail about 40% of runs. This is a test-only fix.
+
 ## [0.4.1] - 2026-12-22
 
 ### Added
