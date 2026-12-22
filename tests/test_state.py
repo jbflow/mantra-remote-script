@@ -365,6 +365,7 @@ def test_unexpected_display_value_errors_still_invalidate_state(song, named_trac
 
 
 def test_mock_timer_publishes_independent_live_changes(song, named_track, monkeypatch):
+    shown = []
     package = types.ModuleType('mantra_test')
     package.__path__ = [str(Path(__file__).parent.parent)]
     framework = types.ModuleType('_Framework')
@@ -387,7 +388,7 @@ def test_mock_timer_publishes_independent_live_changes(song, named_track, monkey
             pass
 
         def show_message(self, message):
-            pass
+            shown.append(message)
 
     class FakeSocket:
         def __init__(
@@ -398,6 +399,7 @@ def test_mock_timer_publishes_independent_live_changes(song, named_track, monkey
             pairing_notification_callback=None,
         ):
             self.connection = None
+            self.bound_port = None
             self.on_connect = on_connect_callback
             self.sent = []
 
@@ -422,10 +424,14 @@ def test_mock_timer_publishes_independent_live_changes(song, named_track, monkey
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, 'Socket', FakeSocket)
+    monkeypatch.setattr(module, 'lan_ip_address', lambda: '192.168.1.20')
     script = module.Mantra(None)
+    script.socket.bound_port = 39031
     script.socket.connection = object()
     script.socket.on_connect(script.socket.connection)
     script.check_queue.tick()
+    script.check_queue.tick()
+    assert shown == ['websocket opened at 192.168.1.20:39031']
     assert script.socket.sent[-1]['state']['tracks'] == []
     script.check_state.tick()
     assert len(script.socket.sent) == 1

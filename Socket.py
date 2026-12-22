@@ -91,6 +91,23 @@ def is_origin_allowed(origin):
     return isinstance(origin, str) and origin in ALLOWED_WEB_ORIGINS
 
 
+def lan_ip_address():
+    """Return the local address of the default route, or 127.0.0.1 when there is no route.
+
+    Connecting a UDP socket only selects a route; no packet is sent.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(('8.8.8.8', 80))
+            return probe.getsockname()[0]
+    except OSError:
+        return '127.0.0.1'
+
+
+def listening_status_message(ip, port):
+    return 'websocket opened at %s:%s' % (ip, port)
+
+
 class Socket(Thread):
     def __init__(
         self,

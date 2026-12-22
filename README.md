@@ -71,7 +71,8 @@ other value leaves localhost origins rejected.
 
 Install this script in Live's User Library and enable it as a control surface. The script binds to
 IPv4 loopback on the first available port from `39031` through `39038`. The frontend searches this
-range automatically.
+range automatically. On load, Live's status bar shows `websocket opened at <IP>:<port>` once, using the
+machine's LAN address; the pairing code messages replace it when a code is requested.
 
 ## Python and Ableton compatibility
 

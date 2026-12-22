@@ -198,6 +198,18 @@ def test_local_dev_origins_need_explicit_opt_in(monkeypatch, environ, local_allo
     assert script_socket.is_origin_allowed(ORIGIN) is True
 
 
+def test_listening_status_message_is_one_line():
+    assert script_socket.listening_status_message('192.168.1.20', 39031) == 'websocket opened at 192.168.1.20:39031'
+
+
+def test_lan_ip_address_falls_back_to_loopback_without_route(monkeypatch):
+    class NoRoute:
+        def __init__(self, *args):
+            raise OSError('network unreachable')
+    monkeypatch.setattr(script_socket.socket, 'socket', NoRoute)
+    assert script_socket.lan_ip_address() == '127.0.0.1'
+
+
 def test_pairing_notice_repeats_until_code_expires():
     now = [0.0]
     messages = []
