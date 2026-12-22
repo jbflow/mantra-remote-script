@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Release workflow: a push to `dev` (alpha; moves to `main` at 1.0.0) with a new `version.py` version creates the `v<version>` tag and a GitHub Release, using the matching CHANGELOG section as notes.
 - Install smoke test: the packaged zip is unpacked and imported with LiveAPI-mock in CI.
 
+### Fixed
+- Pairing back-off persists across code windows. Failed attempts are counted across codes, so a new code cannot reset a lockout. Each consecutive lockout doubles the wait (five minutes, capped at one hour), and a successful pairing clears it.
+
 ## [0.4.0] - 2026-12-21
 
 ### Changed

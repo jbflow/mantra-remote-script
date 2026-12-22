@@ -486,16 +486,80 @@ def test_pairing_expires_and_locks_after_five_attempts():
     assert expiring.consume('042713') == 'expired'
 
 
-def test_lockout_clears_code_until_window_expires():
+def test_lockout_clears_code_until_back_off_ends():
     now = [0]
     pairing = security.PairingManager('042713', lambda: now[0])
     for unused in range(5):
         pairing.consume('999999')
     assert pairing.code is None
-    assert pairing.start() == (None, security.PAIRING_LIFETIME_SECONDS)
-    now[0] = security.PAIRING_LIFETIME_SECONDS
+    assert pairing.start() == (None, security.PAIRING_LOCKOUT_BASE_SECONDS)
+    now[0] = security.PAIRING_LOCKOUT_BASE_SECONDS
     code, unused_expires_in = pairing.start()
     assert len(code) == 6
+
+
+def _wrong_code(code):
+    return '000000' if code != '000000' else '111111'
+
+
+def _fail_current_code_until_locked(pairing):
+    results = [pairing.consume(_wrong_code(pairing.code)) for unused in range(security.MAX_PAIRING_ATTEMPTS)]
+    assert results[-1] == 'locked'
+    return results
+
+
+def test_new_code_window_does_not_reset_failed_attempts():
+    now = [0]
+    pairing = security.PairingManager(None, lambda: now[0])
+    pairing.start()
+    assert [pairing.consume(_wrong_code(pairing.code)) for unused in range(3)] == ['invalid'] * 3
+    now[0] = security.PAIRING_LIFETIME_SECONDS
+    pairing.start()
+    assert pairing.consume(_wrong_code(pairing.code)) == 'invalid'
+    assert pairing.consume(_wrong_code(pairing.code)) == 'locked'
+
+
+def test_lockout_persists_after_code_window_would_have_expired():
+    now = [0]
+    pairing = security.PairingManager(None, lambda: now[0])
+    code, unused_expires_in = pairing.start()
+    for unused in range(4):
+        assert pairing.consume(_wrong_code(code)) == 'invalid'
+    now[0] = 290
+    assert pairing.consume(_wrong_code(code)) == 'locked'
+    now[0] = security.PAIRING_LIFETIME_SECONDS
+    assert pairing.start() == (None, 290)
+    assert pairing.consume(code) == 'locked'
+    assert not pairing.available()
+    now[0] = 290 + security.PAIRING_LOCKOUT_BASE_SECONDS
+    code, unused_expires_in = pairing.start()
+    assert len(code) == 6
+
+
+def test_back_off_doubles_for_each_consecutive_lockout_up_to_cap():
+    now = [0]
+    pairing = security.PairingManager(None, lambda: now[0])
+    expected_waits = [300, 600, 1200, 2400, 3600, 3600]
+    for wait in expected_waits:
+        assert pairing.start()[0] is not None
+        _fail_current_code_until_locked(pairing)
+        assert pairing.start() == (None, wait)
+        now[0] += wait
+
+
+def test_successful_pairing_resets_failures_and_back_off():
+    now = [0]
+    pairing = security.PairingManager(None, lambda: now[0])
+    pairing.start()
+    _fail_current_code_until_locked(pairing)
+    now[0] += security.PAIRING_LOCKOUT_BASE_SECONDS
+    code, unused_expires_in = pairing.start()
+    assert pairing.consume(code) == 'ok'
+
+    code, unused_expires_in = pairing.start()
+    assert [pairing.consume(_wrong_code(code)) for unused in range(4)] == ['invalid'] * 4
+    assert pairing.consume(_wrong_code(code)) == 'locked'
+    assert pairing.start() == (None, security.PAIRING_LOCKOUT_BASE_SECONDS)
 
 
 def test_revoking_device_removes_credential_and_active_session(tmp_path):
