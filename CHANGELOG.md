@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
 ### Added
 - `scripts/package_remote_script.py` builds the `Mantra/` release zip and its `.sha256` file.
 - Release workflow: a push to `dev` (alpha; moves to `main` at 1.0.0) with a new `version.py` version creates the `v<version>` tag and a GitHub Release, using the matching CHANGELOG section as notes.
