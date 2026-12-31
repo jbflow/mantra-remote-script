@@ -36,7 +36,7 @@ def test_archive_contains_only_runtime_files(package_zip):
     for name in names:
         parts = name.split("/")
         assert parts[0] == "Mantra", name
-        assert name.endswith(".py"), name
+        assert name.endswith(".py") or (parts[1] == "vendor" and parts[-1] in {"COPYING", "LICENSE.txt"}), name
         assert not set(parts) & EXCLUDED_SEGMENTS, name
 
     sha_file = package_zip.with_name(package_zip.name + ".sha256")

@@ -22,6 +22,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_FOLDER = "Mantra"
 EXCLUDED_DIRS = {"tests", "scripts", "docs", "dist", "__pycache__"}
+# Licence texts of the vendored packages under vendor/ ship with them.
+VENDOR_LICENSE_FILES = {"COPYING", "LICENSE.txt"}
 # Fixed timestamp (the earliest zip allows) so the same source always produces the same bytes.
 FIXED_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 CHANNELS = ("dev", "main")
@@ -66,8 +68,9 @@ def runtime_files(root=REPO_ROOT):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_DIRS and not d.startswith("."))
         for name in filenames:
-            if name.endswith(".py"):
-                files.append(Path(dirpath, name).relative_to(root))
+            rel = Path(dirpath, name).relative_to(root)
+            if rel.suffix == ".py" or (rel.parts[0] == "vendor" and name in VENDOR_LICENSE_FILES):
+                files.append(rel)
     return sorted(files)
 
 

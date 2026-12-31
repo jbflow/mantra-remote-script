@@ -75,6 +75,10 @@ all IPv4 interfaces (`0.0.0.0`) on the first available port from `39031` through
 range automatically. On load, Live's status bar shows `websocket opened at <IP>:<port>` once, using the
 machine's LAN address; the pairing code messages replace it when a code is requested.
 
+The script also announces `musicmantra.local` over mDNS (service `_musicmantra._tcp`), so other devices on
+the network can connect to `ws://musicmantra.local:<port>`. If another machine already owns that name, the
+script does not announce and Live's status bar shows a message; it never renames the host.
+
 ## Python and Ableton compatibility
 
 The supported floor is Live 12.3+. LiveAPI-mock's API stubs are taken from Live 12.3.6; they are not

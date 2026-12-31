@@ -6,6 +6,7 @@ from .Socket import Socket, lan_ip_address, listening_status_message
 from .Protocol import Protocol
 from . import handlers
 from .State import StatePublisher
+from .Announcer import Announcer
 from .Logging import logger
 
 class Mantra(ControlSurface):
@@ -20,6 +21,7 @@ class Mantra(ControlSurface):
         with self.component_guard():
             self.protocol = Protocol(self)
             self.message_queue = queue.Queue()
+            self.notice_queue = queue.Queue()
             self.socket = Socket(
                 c_instance,
                 self.socket_callback,
@@ -30,6 +32,8 @@ class Mantra(ControlSurface):
             self._state_connection = None
             self._listening_notice_pending = True
             self.socket.start()
+            self.announcer = Announcer(lambda: self.socket.bound_port, self.notice_queue.put)
+            self.announcer.start()
             self.check_queue = Live.Base.Timer(callback=self.process_queue, interval=20, repeat=True)
             self.check_queue.start()
             self.check_state = Live.Base.Timer(callback=self.refresh_state, interval=250, repeat=True)
@@ -39,6 +43,7 @@ class Mantra(ControlSurface):
         logger.info("Disconnecting")
         self.check_queue.stop()
         self.check_state.stop()
+        self.announcer.stop()
         self.state_publisher.close()
         self.socket.disconnect()
         super(Mantra, self).disconnect()
@@ -70,6 +75,8 @@ class Mantra(ControlSurface):
     def process_queue(self):
         self.socket.refresh_pairing_notification()
         self._show_listening_address()
+        while not self.notice_queue.empty():
+            self.show_message(self.notice_queue.get())
         while not self.message_queue.empty():
             connection, msg_text = self.message_queue.get()
             if self.socket.connection is not connection:
