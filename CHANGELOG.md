@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- The script announces `musicmantra.local` over mDNS (service `_musicmantra._tcp`) on the bound WebSocket port. If the name is already taken on the network, it is not renamed and Live's status bar shows a message.
+- Vendored `zeroconf` (LGPL-2.1-or-later, `vendor/zeroconf/COPYING`), `ifaddr` (MIT) and the CPython `ctypes` package (PSF, `vendor/cpython-ctypes/LICENSE.txt`), with their licence files shipped in the packaged script.
+
 ## [0.5.0-beta] - 2026-12-22
 
 ### Added
